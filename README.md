@@ -1,11 +1,12 @@
 # quicknote
 
-A write-only Android note box built to open as fast as possible. It floats over the dimmed home screen with the keyboard up.
+An Android note box built to open as fast as possible. It floats over the dimmed home screen with the keyboard up, and launching reads nothing from storage.
 
-- Every launch starts a new note, saved as you type.
-- The slider at the bottom left sets importance from 1 (top, the default) to 10.
-- Draw gestures in the rectangle beside it: up sends the note, up then down opens settings. Ten more are recognized but do nothing yet.
-- Back hides the keyboard, then closes the app. The note is kept even if you did not send it.
-- Notes are Markdown files in `Documents/QuickNote` on the phone, with `importance` in the front matter. The app never reads them.
+- **Text field** (top): where you write. Every launch starts a new note, saved as you type. It is read-only whenever the keyboard is hidden; tapping it does not bring the keyboard back, the "Focus text field" action does.
+- **Gesture field** (below): where you draw gestures. Up sends the note; down then up opens settings, where all gestures but one can be assigned.
+- **Importance** (1 to 10, default 1): the one fixed gesture. Swipe up, then down, and keep sliding: down raises it, up lowers it, until you lift the finger.
+- **Random note**: shows a stored note, picked with importance as its weight.
+- Back hides the keyboard, then closes the app. Notes are kept even if not sent; erasing all the text of a note deletes it.
+- Notes are Markdown files in `Documents/QuickNote`, with `importance` in the front matter.
 
 Needs Android 11 or newer. Build with `./build.sh <versionCode> <versionName>` (Android SDK and JDK 17, no Gradle).

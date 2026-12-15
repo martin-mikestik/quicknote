@@ -1,8 +1,6 @@
 package com.quicknote.app;
 
 import android.app.Activity;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -11,7 +9,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
 import android.os.SystemClock;
-import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -19,53 +16,44 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Write-only note box with an importance slider and a gesture pad.
- * Never reads stored notes; all storage work is off the main thread.
+ * The note screen: text field above, gesture field below.
+ * Launching reads nothing from storage; all storage work is off the main thread.
+ *
+ * The note is editable only while the keyboard is up. Hiding the keyboard makes it read-only,
+ * and only the refocus action (or a new launch) makes it editable again.
  */
-public final class NoteActivity extends Activity {
+public final class NoteActivity extends Activity implements GesturePad.Listener {
     private static final String TAG = "QuickNote";
-    private static final String FOLDER = "Documents/QuickNote";
     private static final long AUTOSAVE_DELAY_MS = 400;
+    private static final long MESSAGE_MS = 2000;
 
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static boolean processUsed;
 
-    /** One file. Its uri is created on the first non-empty save. */
-    private static final class Note {
-        final long created;
-        volatile Uri uri;
-
-        Note(long created, Uri uri) {
-            this.created = created;
-            this.uri = uri;
-        }
-    }
-
+    private NoteStore store;
     private Note note;
+    private int importance = ImportanceDrag.MIN;
     private boolean dirty;
+    private boolean editing;
+    private boolean editOnResume;
+
     private OverlayLayout root;
     private EditText input;
     private TextView status;
-    private ImportanceSlider slider;
-    private boolean wantKeyboard;
     private final Runnable autosave = this::save;
+    private final Runnable showImportance = this::showImportance;
 
     private String startKind;
     private long startedAt;
@@ -83,19 +71,21 @@ public final class NoteActivity extends Activity {
                     : Process.getStartUptimeMillis());
         }
 
+        store = new NoteStore(getApplicationContext().getContentResolver());
+        if (state != null && state.containsKey("created")) {
+            String uri = state.getString("uri");
+            note = new Note(state.getLong("created"), state.getString("name"),
+                    state.getString("otherFields", ""), uri == null ? null : Uri.parse(uri));
+            importance = state.getInt("importance");
+        } else {
+            note = Note.fresh();
+            editOnResume = true;
+        }
+
         getWindow().setDecorFitsSystemWindows(false);
         buildUi();
         setContentView(root);
-        input.requestFocus();
-
-        if (state != null && state.containsKey("created")) {
-            String uri = state.getString("uri");
-            note = new Note(state.getLong("created"), uri == null ? null : Uri.parse(uri));
-            slider.setValue(state.getInt("importance"));
-            showImportance();
-        } else {
-            note = new Note(System.currentTimeMillis(), null);
-        }
+        setEditing(editOnResume);
     }
 
     private void buildUi() {
@@ -104,10 +94,10 @@ public final class NoteActivity extends Activity {
         border.setCornerRadius(dp(14));
         border.setStroke(dp(1.5f), 0xFF6A6A6A);
 
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(border);
-        box.setPadding(dp(16), dp(12), dp(16), dp(10));
+        LinearLayout textField = new LinearLayout(this);
+        textField.setOrientation(LinearLayout.VERTICAL);
+        textField.setBackground(border);
+        textField.setPadding(dp(16), dp(12), dp(16), dp(10));
 
         input = new EditText(this);
         input.setId(android.R.id.edit); // an id lets Android restore the text
@@ -116,8 +106,6 @@ public final class NoteActivity extends Activity {
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setMinLines(5);
-        input.setMaxLines(10);
         input.setTextSize(17);
         input.setTextColor(Color.WHITE);
         input.setHintTextColor(0xFF8A8A8A);
@@ -129,26 +117,181 @@ public final class NoteActivity extends Activity {
                 changed();
             }
         });
-        box.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        textField.addView(input, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
         status = new TextView(this);
         status.setTextSize(13);
         status.setTextColor(0xFFB0B0B0);
         status.setPadding(0, dp(8), 0, 0);
-        box.addView(status);
-
-        slider = new ImportanceSlider(this, value -> {
-            showImportance();
-            changed();
-        });
+        textField.addView(status);
         showImportance();
-        root = new OverlayLayout(this, box, slider, new GesturePad(this, this::onGesture));
+
+        root = new OverlayLayout(this, textField, new GesturePad(this, this), this::onKeyboardHidden);
+    }
+
+    // Editing and read-only
+
+    private void setEditing(boolean on) {
+        editing = on;
+        input.setFocusable(on);
+        input.setFocusableInTouchMode(on);
+        input.setCursorVisible(on);
+        input.setLongClickable(on); // no text selection while read-only
+        if (on) {
+            root.expectKeyboard();
+            input.requestFocus();
+            if (hasWindowFocus()) showKeyboard(); // otherwise shown once the window gets focus
+        }
+    }
+
+    private void showKeyboard() {
+        // Posted, so the text field is already connected to the keyboard service.
+        input.post(() -> {
+            if (editing) getSystemService(InputMethodManager.class).showSoftInput(input, 0);
+        });
+    }
+
+    private void onKeyboardHidden() {
+        // Without window focus it was not the user who hid it, such as when the notification
+        // shade opens. It comes back along with the focus.
+        if (hasWindowFocus()) setEditing(false);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && editing) showKeyboard();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (editOnResume) {
+            editOnResume = false;
+            setEditing(true);
+        }
+    }
+
+    // Gestures
+
+    @Override
+    public void onGesture(Gesture gesture) {
+        if (gesture == null) {
+            flash("Gesture not recognized");
+            return;
+        }
+        switch (new GestureSettings(this).get(gesture)) {
+            case SEND:
+                send();
+                break;
+            case REFOCUS:
+                input.setSelection(input.length());
+                setEditing(true);
+                input.setSelection(input.length());
+                break;
+            case RANDOM:
+                showRandomNote();
+                break;
+            case CLOSE:
+                close();
+                break;
+            case SETTINGS:
+                startActivity(new Intent(this, SettingsActivity.class));
+                break;
+            default:
+                flash(gesture.arrows + "  " + gesture.label + ": not assigned");
+        }
+    }
+
+    @Override
+    public int getImportance() {
+        return importance;
+    }
+
+    @Override
+    public void onImportance(int value) {
+        importance = value;
+        showImportance();
+        changed();
     }
 
     private void showImportance() {
-        status.setText("Importance " + slider.getValue());
+        status.removeCallbacks(showImportance);
+        status.setText("Importance " + importance);
     }
+
+    /** Shows a message in place of the importance for a moment. */
+    private void flash(String message) {
+        status.removeCallbacks(showImportance);
+        status.setText(message);
+        status.postDelayed(showImportance, MESSAGE_MS);
+    }
+
+    /** Stores the note and sends it off the top. If storing fails, it stays on screen. */
+    private void send() {
+        if (note.uri == null && input.getText().toString().trim().isEmpty()) {
+            flash("Nothing to send");
+            return;
+        }
+        afterSaving(() -> {
+            showImportance();
+            root.flyTextFieldAway();
+            setNote(Note.fresh(), ImportanceDrag.MIN, "");
+        });
+    }
+
+    private void showRandomNote() {
+        afterSaving(() -> {
+            Note current = note;
+            IO.execute(() -> {
+                NoteStore.Stored stored = null;
+                String message = "No other notes yet";
+                try {
+                    stored = store.random(current);
+                } catch (Exception e) {
+                    Log.e(TAG, "Cannot load a note", e);
+                    message = "Could not load a note";
+                }
+                NoteStore.Stored result = stored;
+                String problem = message;
+                runOnUiThread(() -> {
+                    if (note != current || dirty) return; // the user moved on
+                    if (result == null) {
+                        flash(problem);
+                        return;
+                    }
+                    WindowInsetsController insets = root.getWindowInsetsController();
+                    if (insets != null) insets.hide(WindowInsets.Type.ime());
+                    setEditing(false);
+                    setNote(result.note, result.file.importance, result.file.body);
+                    input.scrollTo(0, 0);
+                });
+            });
+        });
+    }
+
+    private void setNote(Note newNote, int newImportance, String text) {
+        note = newNote;
+        importance = newImportance;
+        input.setText(text);
+        showImportance();
+        input.removeCallbacks(autosave);
+        dirty = false;
+    }
+
+    /** Hides rather than finishes, so the next launch can reuse this window. */
+    private void close() {
+        save();
+        moveTaskToBack(true);
+    }
+
+    @Override
+    public void onBackPressed() {
+        close();
+    }
+
+    // Saving
 
     private void changed() {
         dirty = true;
@@ -156,43 +299,40 @@ public final class NoteActivity extends Activity {
         input.postDelayed(autosave, AUTOSAVE_DELAY_MS);
     }
 
-    private void onGesture(Gesture gesture) {
-        if (gesture == null) {
-            status.setText("Gesture not recognized");
-            return;
-        }
-        switch (gesture.action) {
-            case SEND:
-                send();
-                break;
-            case SETTINGS:
-                startActivity(new Intent(this, SettingsActivity.class));
-                break;
-            default:
-                status.setText(gesture.arrows + "  " + gesture.label + ": " + gesture.action.label);
-        }
+    private void save() {
+        input.removeCallbacks(autosave);
+        if (!dirty) return;
+        dirty = false;
+        String text = input.getText().toString();
+        int savedImportance = importance;
+        Note target = note;
+        IO.execute(() -> {
+            try {
+                store.save(target, savedImportance, text);
+                target.saveFailed = false;
+            } catch (Exception e) {
+                Log.e(TAG, "Save failed", e);
+                target.saveFailed = true;
+                runOnUiThread(() -> {
+                    if (note == target) dirty = true; // retry on the next save
+                    Toast.makeText(this, "Note NOT saved: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        });
     }
 
-    /** Stores the note, then hides. If storing fails, the note stays on screen. */
-    private void send() {
+    /** Saves, then runs next on the main thread, unless saving failed. */
+    private void afterSaving(Runnable next) {
         save();
         Note target = note;
-        // Runs after the save above, and after its failure handler if it failed.
         IO.execute(() -> runOnUiThread(() -> {
-            if (note != target || dirty) return;
-            startNewNote();
-            moveTaskToBack(true);
+            if (note != target || target.saveFailed) return;
+            if (dirty) afterSaving(next); // typed in the meantime
+            else next.run();
         }));
     }
 
-    private void startNewNote() {
-        note = new Note(System.currentTimeMillis(), null);
-        input.setText("");
-        slider.setValue(ImportanceSlider.MIN);
-        showImportance();
-        input.removeCallbacks(autosave);
-        dirty = false;
-    }
+    // Lifecycle
 
     @Override
     public void onAttachedToWindow() {
@@ -206,25 +346,15 @@ public final class NoteActivity extends Activity {
         super.onNewIntent(intent);
         beginTiming("hot", SystemClock.uptimeMillis());
         save();
-        startNewNote();
-        input.requestFocus();
-        wantKeyboard = true;
+        setNote(Note.fresh(), ImportanceDrag.MIN, "");
+        editOnResume = true;
         measureNextFrame();
-    }
-
-    /** The keyboard may have been dismissed before the last note was sent. */
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && wantKeyboard) {
-            wantKeyboard = false;
-            root.getWindowInsetsController().show(WindowInsets.Type.ime());
-        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        editOnResume = editing;
         save();
     }
 
@@ -243,73 +373,13 @@ public final class NoteActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putLong("created", note.created);
-        out.putInt("importance", slider.getValue());
+        out.putString("name", note.name);
+        out.putString("otherFields", note.otherFields);
+        out.putInt("importance", importance);
         if (note.uri != null) out.putString("uri", note.uri.toString());
     }
 
-    /** Hide rather than finish, so the next launch can reuse this window. */
-    @Override
-    public void onBackPressed() {
-        save();
-        moveTaskToBack(true);
-    }
-
-    private void save() {
-        input.removeCallbacks(autosave);
-        if (!dirty) return;
-        dirty = false;
-        String text = input.getText().toString();
-        int importance = slider.getValue();
-        Note target = note;
-        ContentResolver resolver = getApplicationContext().getContentResolver();
-        IO.execute(() -> {
-            try {
-                write(resolver, target, importance, text);
-            } catch (Exception e) {
-                Log.e(TAG, "Save failed", e);
-                runOnUiThread(() -> {
-                    if (note == target) dirty = true; // retry on the next save
-                    Toast.makeText(this, "Note NOT saved: " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
-        });
-    }
-
-    private static void write(ContentResolver resolver, Note note, int importance, String text)
-            throws IOException {
-        if (text.trim().isEmpty()) { // nothing written, or everything erased again
-            if (note.uri != null) resolver.delete(note.uri, null, null);
-            note.uri = null;
-            return;
-        }
-        String content = "---\nimportance: " + importance + "\n---\n\n" + text;
-        if (note.uri == null) note.uri = create(resolver, note);
-        try {
-            overwrite(resolver, note.uri, content);
-        } catch (FileNotFoundException e) { // deleted behind our back
-            note.uri = create(resolver, note);
-            overwrite(resolver, note.uri, content);
-        }
-    }
-
-    private static Uri create(ContentResolver resolver, Note note) throws IOException {
-        ContentValues values = new ContentValues();
-        values.put(MediaStore.MediaColumns.DISPLAY_NAME,
-                new SimpleDateFormat("yyyy-MM-dd HH.mm.ss", Locale.ROOT).format(new Date(note.created)) + ".md");
-        values.put(MediaStore.MediaColumns.MIME_TYPE, "text/markdown");
-        values.put(MediaStore.MediaColumns.RELATIVE_PATH, FOLDER);
-        Uri uri = resolver.insert(
-                MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values);
-        if (uri == null) throw new IOException("could not create file");
-        return uri;
-    }
-
-    private static void overwrite(ContentResolver resolver, Uri uri, String text) throws IOException {
-        try (OutputStream out = resolver.openOutputStream(uri, "wt")) {
-            if (out == null) throw new IOException("could not open file");
-            out.write(text.getBytes(StandardCharsets.UTF_8));
-        }
-    }
+    // Launch timing, in logcat only
 
     private void beginTiming(String kind, long start) {
         startKind = kind;

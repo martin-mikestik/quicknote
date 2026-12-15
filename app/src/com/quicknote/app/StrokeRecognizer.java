@@ -11,6 +11,7 @@ import java.util.List;
 final class StrokeRecognizer {
     private static final float STEP_DP = 10;
     private static final float MIN_RUN_DP = 32;
+    private static final float TURN_DP = 20;
     private static final float MIN_RUN_SHARE = 0.15f;
 
     private static final class Run {
@@ -25,22 +26,35 @@ final class StrokeRecognizer {
 
     private final float step;
     private final float minRun;
+    private final float turn;
     private final List<Run> runs = new ArrayList<>();
     private float lastX;
     private float lastY;
+    private float startY;
+    private float topX;
+    private float topY;
+    private float nowX;
+    private float nowY;
 
     StrokeRecognizer(float density) {
         step = STEP_DP * density;
         minRun = MIN_RUN_DP * density;
+        turn = TURN_DP * density;
     }
 
     void start(float x, float y) {
         runs.clear();
-        lastX = x;
-        lastY = y;
+        lastX = topX = nowX = x;
+        lastY = topY = nowY = startY = y;
     }
 
     void move(float x, float y) {
+        nowX = x;
+        nowY = y;
+        if (y < topY) {
+            topX = x;
+            topY = y;
+        }
         float dx = x - lastX;
         float dy = y - lastY;
         if (Math.hypot(dx, dy) < step) return;
@@ -49,6 +63,14 @@ final class StrokeRecognizer {
         add(runs, direction, Math.max(Math.abs(dx), Math.abs(dy)));
         lastX = x;
         lastY = y;
+    }
+
+    /** True as soon as a path that has only gone up clearly turns downward. */
+    boolean isUpThenDown() {
+        float down = nowY - topY;
+        if (down < turn || startY - topY < minRun || Math.abs(nowX - topX) > down) return false;
+        String strokes = finish();
+        return strokes.equals("U") || strokes.equals("UD");
     }
 
     String finish() {

@@ -1,13 +1,15 @@
 package com.quicknote.app;
 
-/** Every gesture the pad recognizes, with the action it triggers. */
+/**
+ * The configurable gestures. "Up, then down" is missing on purpose: it is hard-wired
+ * to importance (see GesturePad).
+ */
 enum Gesture {
     UP("U", "↑", "Up", Action.SEND),
-    UP_DOWN("UD", "↑↓", "Up, then down", Action.SETTINGS),
     DOWN("D", "↓", "Down", Action.NONE),
     LEFT("L", "←", "Left", Action.NONE),
     RIGHT("R", "→", "Right", Action.NONE),
-    DOWN_UP("DU", "↓↑", "Down, then up", Action.NONE),
+    DOWN_UP("DU", "↓↑", "Down, then up", Action.SETTINGS),
     LEFT_RIGHT("LR", "←→", "Left, then right", Action.NONE),
     RIGHT_LEFT("RL", "→←", "Right, then left", Action.NONE),
     UP_LEFT("UL", "↑←", "Up, then left", Action.NONE),
@@ -15,26 +17,16 @@ enum Gesture {
     DOWN_LEFT("DL", "↓←", "Down, then left", Action.NONE),
     DOWN_RIGHT("DR", "↓→", "Down, then right", Action.NONE);
 
-    enum Action {
-        NONE("Not assigned"), SEND("Send note"), SETTINGS("Open settings");
-
-        final String label;
-
-        Action(String label) {
-            this.label = label;
-        }
-    }
-
     final String strokes;
     final String arrows;
     final String label;
-    final Action action;
+    final Action defaultAction;
 
-    Gesture(String strokes, String arrows, String label, Action action) {
+    Gesture(String strokes, String arrows, String label, Action defaultAction) {
         this.strokes = strokes;
         this.arrows = arrows;
         this.label = label;
-        this.action = action;
+        this.defaultAction = defaultAction;
     }
 
     /** Returns null when no gesture has these strokes. */

@@ -10,6 +10,7 @@ public final class StrokeRecognizerTest {
         float density = 2.8f;
         Random random = new Random(seed);
         StrokeRecognizer r = new StrokeRecognizer(density);
+        boolean turned = false;
         r.start(p[0] * density, p[1] * density);
         for (int i = 2; i < p.length; i += 2) {
             float dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
@@ -18,9 +19,10 @@ public final class StrokeRecognizerTest {
                 float x = p[i - 2] + dx * k / n + (float) random.nextGaussian() * jitter;
                 float y = p[i - 1] + dy * k / n + (float) random.nextGaussian() * jitter;
                 r.move(x * density, y * density);
+                turned |= r.isUpThenDown();
             }
         }
-        return r.finish();
+        return (turned ? "turned " : "") + r.finish();
     }
 
     private static void check(String expected, float... points) {
@@ -53,8 +55,9 @@ public final class StrokeRecognizerTest {
             if (Gesture.fromStrokes(g.strokes) != g) throw new AssertionError("duplicate " + g);
         }
         check("U", 150, 200, 190, 90);                      // leaning swipe
-        check("UD", 150, 200, 150, 90, 170, 90, 170, 200);  // wide turn at the top
-        check("UD", 150, 200, 150, 140, 155, 200);          // short strokes
+        check("turned UD", 150, 200, 150, 90, 170, 90, 170, 200);  // wide turn at the top
+        check("turned UD", 150, 200, 150, 140, 155, 200);   // short strokes
+        check("turned U", 150, 200, 150, 90, 152, 115);     // fires before the finger lifts
         check("", 150, 200, 150, 185);                      // too short to count
         if (failures > 0) throw new AssertionError(failures + " failed");
         System.out.println("StrokeRecognizerTest: all passed");

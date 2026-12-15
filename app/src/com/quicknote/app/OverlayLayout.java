@@ -1,36 +1,45 @@
 package com.quicknote.app;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Insets;
+import android.graphics.drawable.BitmapDrawable;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
+import android.view.animation.AccelerateInterpolator;
 
 import java.util.List;
 
 /**
- * Text box on top, slider at the bottom left, gesture pad beside it.
- * The slider and pad sit above the keyboard and follow it as it moves.
+ * Text field on top, gesture field below it. The text field has a fixed height, so the
+ * gesture field changes size only with the keyboard, never with the length of the note.
  */
 final class OverlayLayout extends ViewGroup {
-    private final View box;
-    private final View slider;
-    private final View pad;
+    private static final float TEXT_FIELD_SHARE = 0.28f;
+
+    private final View textField;
+    private final View gestureField;
+    private final Runnable onKeyboardHidden;
     private final float density;
     private Insets bars = Insets.NONE;
     private int keyboard;
     private boolean keyboardMoving;
+    private boolean keyboardSeen;
 
-    OverlayLayout(Context context, View box, View slider, View pad) {
+    OverlayLayout(Context context, View textField, View gestureField, Runnable onKeyboardHidden) {
         super(context);
-        this.box = box;
-        this.slider = slider;
-        this.pad = pad;
+        this.textField = textField;
+        this.gestureField = gestureField;
+        this.onKeyboardHidden = onKeyboardHidden;
         density = getResources().getDisplayMetrics().density;
-        addView(box);
-        addView(slider);
-        addView(pad);
+        addView(textField);
+        addView(gestureField);
 
         setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
                 WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
@@ -57,6 +66,41 @@ final class OverlayLayout extends ViewGroup {
         });
     }
 
+    /** Forget any keyboard seen so far, so only a newly shown one can be reported as hidden. */
+    void expectKeyboard() {
+        keyboardSeen = false;
+    }
+
+    /** Sends a picture of the text field off the top. The real one can be reused at once. */
+    void flyTextFieldAway() {
+        int width = textField.getWidth();
+        int height = textField.getHeight();
+        if (width == 0 || height == 0) return;
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        textField.draw(new Canvas(bitmap));
+        BitmapDrawable picture = new BitmapDrawable(getResources(), bitmap);
+        int left = textField.getLeft();
+        int top = textField.getTop();
+        picture.setBounds(left, top, left + width, top + height);
+        getOverlay().add(picture);
+
+        ValueAnimator animator = ValueAnimator.ofInt(top, -height);
+        animator.setDuration(220);
+        animator.setInterpolator(new AccelerateInterpolator());
+        animator.addUpdateListener(a -> {
+            int y = (int) a.getAnimatedValue();
+            picture.setBounds(left, y, left + width, y + height);
+            invalidate();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                getOverlay().remove(picture);
+            }
+        });
+        animator.start();
+    }
+
     private static boolean isKeyboard(WindowInsetsAnimation animation) {
         return (animation.getTypeMask() & WindowInsets.Type.ime()) != 0;
     }
@@ -75,6 +119,12 @@ final class OverlayLayout extends ViewGroup {
                 | WindowInsets.Type.displayCutout() | WindowInsets.Type.mandatorySystemGestures());
         // While the keyboard animates, onProgress drives its height.
         if (!keyboardMoving) keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+        if (insets.isVisible(WindowInsets.Type.ime())) {
+            keyboardSeen = true;
+        } else if (keyboardSeen) {
+            keyboardSeen = false;
+            post(onKeyboardHidden);
+        }
         requestLayout();
         return insets;
     }
@@ -83,38 +133,23 @@ final class OverlayLayout extends ViewGroup {
         return Math.round(v * density);
     }
 
-    private int zoneBottom(int height) {
-        return height - Math.max(bars.bottom, keyboard) - dp(12);
-    }
-
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
-        int w = MeasureSpec.getSize(widthSpec);
-        int h = MeasureSpec.getSize(heightSpec);
-        setMeasuredDimension(w, h);
-
-        int boxWidth = Math.max(0, w - bars.left - bars.right - dp(32));
-        // A long note scrolls rather than squeezing out the slider and pad.
-        int boxMax = Math.max(dp(80), zoneBottom(h) - bars.top - dp(24) - dp(12) - dp(150));
-        box.measure(exactly(boxWidth), MeasureSpec.makeMeasureSpec(boxMax, MeasureSpec.AT_MOST));
+        setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
     }
 
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
-        int w = r - l;
-        int h = b - t;
+        int height = b - t;
         int left = bars.left + dp(16);
-        int right = w - bars.right - dp(16);
-        int boxTop = bars.top + dp(24);
-        box.layout(left, boxTop, left + box.getMeasuredWidth(), boxTop + box.getMeasuredHeight());
-
-        int zoneTop = box.getBottom() + dp(12);
-        int zoneBottom = Math.max(zoneTop, zoneBottom(h));
-        // Bottom half of the screen at most; shorter when the keyboard leaves less room.
-        int sliderHeight = Math.min(h / 2 - bars.bottom - dp(12), zoneBottom - zoneTop);
-        int sliderRight = left + dp(56);
-        place(slider, left, zoneBottom - Math.max(0, sliderHeight), sliderRight, zoneBottom);
-        place(pad, sliderRight + dp(8), zoneTop, right, zoneBottom);
+        int right = r - l - bars.right - dp(16);
+        int top = bars.top + dp(24);
+        int bottom = height - Math.max(bars.bottom, keyboard) - dp(12);
+        // Shrinks only if an unusually tall keyboard would leave no room for gestures.
+        int fieldHeight = Math.min(Math.round(height * TEXT_FIELD_SHARE), bottom - top - dp(12) - dp(120));
+        int split = top + Math.max(dp(80), fieldHeight);
+        place(textField, left, top, right, split);
+        place(gestureField, left, split + dp(12), right, Math.max(split + dp(12), bottom));
     }
 
     private static void place(View v, int l, int t, int r, int b) {

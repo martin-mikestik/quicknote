@@ -20,8 +20,9 @@ if [ ! -f "$KEY" ]; then
 fi
 
 mkdir build/test
-javac --release 11 -d build/test app/src/com/quicknote/app/{Gesture,StrokeRecognizer}.java $(find test -name '*.java')
+javac --release 11 -d build/test app/src/com/quicknote/app/{Action,Gesture,StrokeRecognizer,ImportanceDrag,NoteFile,WeightedPicker}.java $(find test -name '*.java')
 java -cp build/test com.quicknote.app.StrokeRecognizerTest
+java -cp build/test com.quicknote.app.LogicTest
 
 "$BT/aapt2" compile --dir app/res -o build/res.zip
 "$BT/aapt2" link build/res.zip -I "$JAR" --manifest app/AndroidManifest.xml \
