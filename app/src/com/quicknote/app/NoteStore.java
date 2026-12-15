@@ -3,13 +3,18 @@ package com.quicknote.app;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.MediaStore;
+import android.util.AtomicFile;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -20,18 +25,31 @@ import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
-/** Markdown files in Documents/QuickNote. Call only from the IO thread. */
+/**
+ * Markdown files in Documents/QuickNote, and the history of which were on screen.
+ * Call only from the IO thread, except where noted.
+ */
 final class NoteStore {
+    static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    static final int MAX_HISTORY_LIMIT = 1000;
+    private static final String TAG = "QuickNote";
     private static final String FOLDER = "Documents/QuickNote/";
+    private static final String HISTORY_LIMIT = "history_limit";
+    private static NoteStore instance;
 
     static final class Stored {
         final Note note;
         final NoteFile file;
+        /** If reached by going back: how much of the history path remains. Otherwise 0. */
+        final int pathSize;
 
-        Stored(Note note, NoteFile file) {
+        Stored(Note note, NoteFile file, int pathSize) {
             this.note = note;
             this.file = file;
+            this.pathSize = pathSize;
         }
     }
 
@@ -46,10 +64,19 @@ final class NoteStore {
         }
     }
 
+    private final Context context;
     private final ContentResolver resolver;
+    private History history;
 
-    NoteStore(ContentResolver resolver) {
-        this.resolver = resolver;
+    private NoteStore(Context context) {
+        this.context = context;
+        resolver = context.getContentResolver();
+    }
+
+    /** Does no work, so it is safe at launch. Main thread only. */
+    static NoteStore get(Context context) {
+        if (instance == null) instance = new NoteStore(context.getApplicationContext());
+        return instance;
     }
 
     private static Uri collection() {
@@ -58,11 +85,16 @@ final class NoteStore {
 
     void save(Note note, int importance, String text) throws IOException {
         if (text.trim().isEmpty()) { // nothing written, or everything erased again
-            if (note.uri != null) resolver.delete(note.uri, null, null);
+            if (note.uri != null) {
+                resolver.delete(note.uri, null, null);
+                history().remove(ContentUris.parseId(note.uri));
+                writeHistory();
+            }
             note.uri = null;
             return;
         }
         String content = new NoteFile(importance, note.otherFields, text).format();
+        Uri before = note.uri;
         if (note.uri == null) note.uri = create(note);
         try {
             overwrite(note.uri, content);
@@ -70,6 +102,7 @@ final class NoteStore {
             note.uri = create(note);
             overwrite(note.uri, content);
         }
+        if (!note.uri.equals(before)) opened(note);
     }
 
     /** A random stored note other than the given one, weighted by importance, or null. */
@@ -92,7 +125,102 @@ final class NoteStore {
         Entry picked = WeightedPicker.pick(entries, ImportanceDrag.MAX, this::weigh, new Random());
         if (picked == null) return null;
         return new Stored(new Note(System.currentTimeMillis(), picked.name,
-                picked.file.otherFields, picked.uri), picked.file);
+                picked.file.otherFields, picked.uri), picked.file, 0);
+    }
+
+    /** Reads one note, or returns null if it is gone, empty or unreadable. Any thread. */
+    Stored load(long id) {
+        Uri uri = ContentUris.withAppendedId(collection(), id);
+        try (Cursor c = resolver.query(uri,
+                new String[] {MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c == null || !c.moveToFirst()) return null;
+            NoteFile file = NoteFile.parse(read(uri));
+            if (file.body.trim().isEmpty()) return null;
+            return new Stored(new Note(System.currentTimeMillis(), c.getString(0),
+                    file.otherFields, uri), file, 0);
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Cannot read note " + id, e);
+            return null;
+        }
+    }
+
+    /** The note that was on screen before this one, or null. */
+    Stored previous(Note current) {
+        List<Long> path = history().path();
+        long currentId = current.uri == null ? -1 : ContentUris.parseId(current.uri);
+        for (int i = path.size() - 1; i >= 0; i--) {
+            if (path.get(i) == currentId) continue;
+            Stored stored = load(path.get(i));
+            if (stored != null) return new Stored(stored.note, stored.file, i + 1);
+        }
+        return null;
+    }
+
+    /** Records that a note loaded from here is now on screen. */
+    void shown(Stored stored) {
+        if (stored.pathSize > 0) {
+            history().wentBack(stored.pathSize, System.currentTimeMillis());
+            writeHistory();
+        } else {
+            opened(stored.note);
+        }
+    }
+
+    private void opened(Note note) {
+        history().opened(ContentUris.parseId(note.uri), System.currentTimeMillis());
+        writeHistory();
+    }
+
+    List<History.Visit> visits() {
+        return history().log();
+    }
+
+    private SharedPreferences prefs() {
+        return context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    }
+
+    /** Any thread. */
+    int getHistoryLimit() {
+        return prefs().getInt(HISTORY_LIMIT, History.DEFAULT_LIMIT);
+    }
+
+    void setHistoryLimit(int limit) {
+        prefs().edit().putInt(HISTORY_LIMIT, limit).apply();
+        history().setLimit(limit);
+        writeHistory();
+    }
+
+    private AtomicFile historyFile() {
+        return new AtomicFile(new File(context.getFilesDir(), "history"));
+    }
+
+    private History history() {
+        if (history == null) {
+            String text = "";
+            try {
+                text = new String(historyFile().readFully(), StandardCharsets.UTF_8);
+            } catch (FileNotFoundException e) {
+                // Nothing recorded yet.
+            } catch (IOException e) {
+                Log.w(TAG, "Cannot read history", e);
+            }
+            history = History.parse(text, getHistoryLimit());
+        }
+        return history;
+    }
+
+    /** A failure here only loses history, never a note, so it is not reported as a failed save. */
+    private void writeHistory() {
+        AtomicFile file = historyFile();
+        FileOutputStream out = null;
+        try {
+            out = file.startWrite();
+            out.write(history.format().getBytes(StandardCharsets.UTF_8));
+            file.finishWrite(out);
+        } catch (IOException e) {
+            Log.w(TAG, "Cannot write history", e);
+            if (out != null) file.failWrite(out);
+        }
     }
 
     private int weigh(Entry entry) {
@@ -100,7 +228,7 @@ final class NoteStore {
             try {
                 entry.file = NoteFile.parse(read(entry.uri));
             } catch (IOException | RuntimeException e) {
-                Log.w("QuickNote", "Cannot read " + entry.name, e);
+                Log.w(TAG, "Cannot read " + entry.name, e);
                 return 0;
             }
         }

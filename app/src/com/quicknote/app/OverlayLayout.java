@@ -12,7 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
-import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 
 import java.util.List;
 
@@ -31,6 +31,7 @@ final class OverlayLayout extends ViewGroup {
     private int keyboard;
     private boolean keyboardMoving;
     private boolean keyboardSeen;
+    private ValueAnimator push;
 
     OverlayLayout(Context context, View textField, View gestureField, Runnable onKeyboardHidden) {
         super(context);
@@ -71,8 +72,15 @@ final class OverlayLayout extends ViewGroup {
         keyboardSeen = false;
     }
 
-    /** Sends a picture of the text field off the top. The real one can be reused at once. */
-    void flyTextFieldAway() {
+    enum Push { UP, LEFT, RIGHT }
+
+    /**
+     * Pushes the current text field off screen with the next one. Call it just before changing
+     * the contents: a picture of the old text field leaves while the real one follows it in,
+     * already usable.
+     */
+    void pushTextField(Push direction) {
+        if (push != null) push.end();
         int width = textField.getWidth();
         int height = textField.getHeight();
         if (width == 0 || height == 0) return;
@@ -84,21 +92,32 @@ final class OverlayLayout extends ViewGroup {
         picture.setBounds(left, top, left + width, top + height);
         getOverlay().add(picture);
 
-        ValueAnimator animator = ValueAnimator.ofInt(top, -height);
-        animator.setDuration(220);
-        animator.setInterpolator(new AccelerateInterpolator());
-        animator.addUpdateListener(a -> {
-            int y = (int) a.getAnimatedValue();
-            picture.setBounds(left, y, left + width, y + height);
+        int dx = direction == Push.LEFT ? -getWidth() : direction == Push.RIGHT ? getWidth() : 0;
+        int dy = direction == Push.UP ? -(top + height) : 0;
+        textField.setTranslationX(-dx);
+        textField.setTranslationY(-dy);
+        push = ValueAnimator.ofFloat(0, 1);
+        push.setDuration(240);
+        push.setInterpolator(new DecelerateInterpolator(1.5f));
+        push.addUpdateListener(a -> {
+            float done = (float) a.getAnimatedValue();
+            int x = left + Math.round(dx * done);
+            int y = top + Math.round(dy * done);
+            picture.setBounds(x, y, x + width, y + height);
+            textField.setTranslationX(-dx * (1 - done));
+            textField.setTranslationY(-dy * (1 - done));
             invalidate();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
+        push.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(Animator animation) {
                 getOverlay().remove(picture);
+                textField.setTranslationX(0);
+                textField.setTranslationY(0);
+                push = null;
             }
         });
-        animator.start();
+        push.start();
     }
 
     private static boolean isKeyboard(WindowInsetsAnimation animation) {

@@ -1,0 +1,47 @@
+package com.quicknote.app;
+
+/**
+ * Everything an action can be assigned to: drawn gestures and volume button presses.
+ * "Up, then down" is missing on purpose: it is hard-wired to importance (see GesturePad).
+ * Names are stored in settings, so do not rename them.
+ */
+enum Trigger {
+    UP("U", "↑", "Up", Action.SEND),
+    DOWN("D", "↓", "Down", Action.NONE),
+    LEFT("L", "←", "Left", Action.NONE),
+    RIGHT("R", "→", "Right", Action.NONE),
+    DOWN_UP("DU", "↓↑", "Down, then up", Action.SETTINGS),
+    LEFT_RIGHT("LR", "←→", "Left, then right", Action.NONE),
+    RIGHT_LEFT("RL", "→←", "Right, then left", Action.NONE),
+    UP_LEFT("UL", "↑←", "Up, then left", Action.NONE),
+    UP_RIGHT("UR", "↑→", "Up, then right", Action.NONE),
+    DOWN_LEFT("DL", "↓←", "Down, then left", Action.NONE),
+    DOWN_RIGHT("DR", "↓→", "Down, then right", Action.NONE),
+    VOLUME_UP(null, "+", "Volume up, short press", Action.NONE),
+    VOLUME_UP_LONG(null, "+ +", "Volume up, long press", Action.NONE),
+    VOLUME_DOWN(null, "−", "Volume down, short press", Action.NONE),
+    VOLUME_DOWN_LONG(null, "− −", "Volume down, long press", Action.NONE);
+
+    /** Directions of a drawn gesture; null for a button press. */
+    final String strokes;
+    final String symbol;
+    final String label;
+    final Action defaultAction;
+
+    Trigger(String strokes, String symbol, String label, Action defaultAction) {
+        this.strokes = strokes;
+        this.symbol = symbol;
+        this.label = label;
+        this.defaultAction = defaultAction;
+    }
+
+    boolean isButton() {
+        return strokes == null;
+    }
+
+    /** Returns null when no gesture has these strokes. */
+    static Trigger fromStrokes(String strokes) {
+        for (Trigger t : values()) if (strokes.equals(t.strokes)) return t;
+        return null;
+    }
+}

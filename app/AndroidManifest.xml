@@ -24,5 +24,9 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:theme="@style/Settings" />
+        <activity
+            android:name=".HistoryActivity"
+            android:exported="false"
+            android:theme="@style/Settings" />
     </application>
 </manifest>

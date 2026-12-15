@@ -6,6 +6,7 @@ enum Action {
     SEND("Send note"),
     REFOCUS("Focus text field"),
     RANDOM("Show random note"),
+    PREVIOUS("Previous note"),
     CLOSE("Close app"),
     SETTINGS("Open settings");
 

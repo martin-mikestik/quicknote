@@ -1,6 +1,7 @@
 package com.quicknote.app;
 
 import android.app.Activity;
+import android.content.ContentUris;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -14,6 +15,7 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -24,7 +26,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -34,12 +35,16 @@ import java.util.concurrent.TimeUnit;
  * The note is editable only while the keyboard is up. Hiding the keyboard makes it read-only,
  * and only the refocus action (or a new launch) makes it editable again.
  */
-public final class NoteActivity extends Activity implements GesturePad.Listener {
+public final class NoteActivity extends Activity 
+        implements GesturePad.Listener, VolumeButtons.Listener {
+    /** Shows this stored note instead of a new one. */
+    static final String EXTRA_NOTE_ID = "note_id";
+
     private static final String TAG = "QuickNote";
     private static final long AUTOSAVE_DELAY_MS = 400;
     private static final long MESSAGE_MS = 2000;
 
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    private static final ExecutorService IO = NoteStore.IO;
     private static boolean processUsed;
 
     private NoteStore store;
@@ -52,6 +57,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
     private OverlayLayout root;
     private EditText input;
     private TextView status;
+    private VolumeButtons volumeButtons;
     private final Runnable autosave = this::save;
     private final Runnable showImportance = this::showImportance;
 
@@ -71,7 +77,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
                     : Process.getStartUptimeMillis());
         }
 
-        store = new NoteStore(getApplicationContext().getContentResolver());
+        store = NoteStore.get(this);
         if (state != null && state.containsKey("created")) {
             String uri = state.getString("uri");
             note = new Note(state.getLong("created"), state.getString("name"),
@@ -86,6 +92,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
         buildUi();
         setContentView(root);
         setEditing(editOnResume);
+        if (state == null) showRequestedNote(getIntent());
     }
 
     private void buildUi() {
@@ -128,6 +135,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
         showImportance();
 
         root = new OverlayLayout(this, textField, new GesturePad(this, this), this::onKeyboardHidden);
+        volumeButtons = new VolumeButtons(root, this);
     }
 
     // Editing and read-only
@@ -173,15 +181,27 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
         }
     }
 
-    // Gestures
+    // Gestures and buttons
 
     @Override
-    public void onGesture(Gesture gesture) {
-        if (gesture == null) {
-            flash("Gesture not recognized");
-            return;
-        }
-        switch (new GestureSettings(this).get(gesture)) {
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        return volumeButtons.handle(event) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public Action actionFor(Trigger trigger) {
+        return new TriggerSettings(this).get(trigger);
+    }
+
+    @Override
+    public void onGesture(Trigger gesture) {
+        if (gesture == null) flash("Gesture not recognized");
+        else onTrigger(gesture);
+    }
+
+    @Override
+    public void onTrigger(Trigger trigger) {
+        switch (actionFor(trigger)) {
             case SEND:
                 send();
                 break;
@@ -191,7 +211,10 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
                 input.setSelection(input.length());
                 break;
             case RANDOM:
-                showRandomNote();
+                showStored(current -> store.random(current), "No other notes yet", OverlayLayout.Push.LEFT);
+                break;
+            case PREVIOUS:
+                showStored(current -> store.previous(current), "No previous note", OverlayLayout.Push.RIGHT);
                 break;
             case CLOSE:
                 close();
@@ -200,7 +223,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
                 startActivity(new Intent(this, SettingsActivity.class));
                 break;
             default:
-                flash(gesture.arrows + "  " + gesture.label + ": not assigned");
+                flash(trigger.symbol + "  " + trigger.label + ": not assigned");
         }
     }
 
@@ -236,19 +259,25 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
         }
         afterSaving(() -> {
             showImportance();
-            root.flyTextFieldAway();
+            root.pushTextField(OverlayLayout.Push.UP);
             setNote(Note.fresh(), ImportanceDrag.MIN, "");
         });
     }
 
-    private void showRandomNote() {
+    private interface Loader {
+        /** Runs on the IO thread. Returns null if there is no such note. */
+        NoteStore.Stored load(Note current) throws Exception;
+    }
+
+    /** Saves the current note, then replaces it with a stored one, read-only until refocused. */
+    private void showStored(Loader loader, String noneMessage, OverlayLayout.Push direction) {
         afterSaving(() -> {
             Note current = note;
             IO.execute(() -> {
                 NoteStore.Stored stored = null;
-                String message = "No other notes yet";
+                String message = noneMessage;
                 try {
-                    stored = store.random(current);
+                    stored = loader.load(current);
                 } catch (Exception e) {
                     Log.e(TAG, "Cannot load a note", e);
                     message = "Could not load a note";
@@ -263,12 +292,27 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
                     }
                     WindowInsetsController insets = root.getWindowInsetsController();
                     if (insets != null) insets.hide(WindowInsets.Type.ime());
+                    showImportance();
+                    root.pushTextField(direction);
                     setEditing(false);
                     setNote(result.note, result.file.importance, result.file.body);
                     input.scrollTo(0, 0);
+                    IO.execute(() -> store.shown(result));
                 });
             });
         });
+    }
+
+    /** Handles a note picked in the history screen. Returns false if none was. */
+    private boolean showRequestedNote(Intent intent) {
+        long id = intent.getLongExtra(EXTRA_NOTE_ID, -1);
+        if (id < 0) return false;
+        editOnResume = false;
+        setEditing(false);
+        if (note.uri == null || ContentUris.parseId(note.uri) != id) {
+            showStored(current -> store.load(id), "That note is gone", OverlayLayout.Push.LEFT);
+        }
+        return true;
     }
 
     private void setNote(Note newNote, int newImportance, String text) {
@@ -344,6 +388,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (showRequestedNote(intent)) return;
         beginTiming("hot", SystemClock.uptimeMillis());
         save();
         setNote(Note.fresh(), ImportanceDrag.MIN, "");
@@ -355,6 +400,7 @@ public final class NoteActivity extends Activity implements GesturePad.Listener 
     protected void onPause() {
         super.onPause();
         editOnResume = editing;
+        volumeButtons.cancel();
         save();
     }
 

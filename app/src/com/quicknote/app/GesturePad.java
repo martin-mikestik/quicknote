@@ -16,7 +16,7 @@ import android.view.View;
 final class GesturePad extends View {
     interface Listener {
         /** gesture is null when the drawn shape is not a known one. */
-        void onGesture(Gesture gesture);
+        void onGesture(Trigger gesture);
 
         int getImportance();
 
@@ -99,7 +99,7 @@ final class GesturePad extends View {
                 addPoints(e);
                 boolean fire = tracking && moved && !adjusting;
                 reset();
-                if (fire) listener.onGesture(Gesture.fromStrokes(recognizer.finish()));
+                if (fire) listener.onGesture(Trigger.fromStrokes(recognizer.finish()));
                 break;
             case MotionEvent.ACTION_CANCEL:
                 reset();

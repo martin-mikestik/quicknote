@@ -39,7 +39,8 @@ public final class StrokeRecognizerTest {
     }
 
     public static void main(String[] args) {
-        for (Gesture g : Gesture.values()) {
+        for (Trigger g : Trigger.values()) {
+            if (g.isButton()) continue;
             float x = 150, y = 150;
             float[] p = new float[2 + 2 * g.strokes.length()];
             p[0] = x;
@@ -52,7 +53,7 @@ public final class StrokeRecognizerTest {
                 p[3 + 2 * i] = y;
             }
             check(g.strokes, p);
-            if (Gesture.fromStrokes(g.strokes) != g) throw new AssertionError("duplicate " + g);
+            if (Trigger.fromStrokes(g.strokes) != g) throw new AssertionError("duplicate " + g);
         }
         check("U", 150, 200, 190, 90);                      // leaning swipe
         check("turned UD", 150, 200, 150, 90, 170, 90, 170, 200);  // wide turn at the top

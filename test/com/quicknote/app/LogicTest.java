@@ -9,6 +9,12 @@ public final class LogicTest {
         if (!expected.equals(got)) throw new AssertionError("expected " + expected + ", got " + got);
     }
 
+    private static String ids(History h) {
+        StringBuilder out = new StringBuilder();
+        for (History.Visit v : h.log()) out.append(out.length() == 0 ? "" : " ").append(v.id);
+        return out.toString();
+    }
+
     public static void main(String[] args) {
         ImportanceDrag d = new ImportanceDrag(1);
         d.start(1, 100);
@@ -43,6 +49,30 @@ public final class LogicTest {
             if (Math.abs(counts[w] - w * 10000) > 600) throw new AssertionError(Arrays.toString(counts));
         }
         eq(true, WeightedPicker.pick(new ArrayList<>(Arrays.asList(0, 0)), 10, w -> w, random) == null);
+
+        History h = new History(3);
+        h.opened(1, 10);
+        h.opened(2, 20);
+        h.opened(2, 21);
+        h.opened(3, 30);
+        eq("[1, 2, 3]", h.path().toString());
+        h.wentBack(2, 40);                                // 3 -> 2
+        h.wentBack(1, 50);                                // 2 -> 1
+        eq("[1]", h.path().toString());
+        eq("1 2 3", ids(h));                              // the log keeps what back left behind
+        h.opened(4, 60);                                  // a new note from there
+        eq("[1, 4]", h.path().toString());
+        eq("4 1 2", ids(h));                              // over the limit: 3 is dropped
+        h.opened(1, 70);
+        h.remove(4);
+        eq("[1]", h.path().toString());                   // no repeat left where 4 was
+        History copy = History.parse(h.format() + "log x y\njunk\n", 3);
+        eq(h.format(), copy.format());
+        for (int i = 10; i < 20; i++) copy.opened(i, i);
+        eq("[16, 17, 18, 19]", copy.path().toString());   // current plus 3 steps back
+        copy.setLimit(1);
+        eq("19", ids(copy));
+        eq("", History.parse("", 5).format());
         System.out.println("LogicTest: all passed");
     }
 }
