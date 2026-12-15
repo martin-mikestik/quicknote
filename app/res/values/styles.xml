@@ -10,5 +10,9 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:colorAccent">#FFFFC94D</item>
     </style>
+    <style name="Settings" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/settings_background</item>
+    </style>
+    <color name="settings_background">#FF1E1E1E</color>
     <color name="scrim">#99000000</color>
 </resources>

@@ -5,7 +5,6 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.Insets;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -18,12 +17,9 @@ import android.text.InputType;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
-import android.view.WindowInsetsAnimation;
 import android.widget.EditText;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -34,13 +30,15 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-/** Write-only note box. Never reads stored notes; all storage work is off the main thread. */
+/**
+ * Write-only note box with an importance slider and a gesture pad.
+ * Never reads stored notes; all storage work is off the main thread.
+ */
 public final class NoteActivity extends Activity {
     private static final String TAG = "QuickNote";
     private static final String FOLDER = "Documents/QuickNote";
@@ -62,15 +60,15 @@ public final class NoteActivity extends Activity {
 
     private Note note;
     private boolean dirty;
-    private FrameLayout root;
+    private OverlayLayout root;
     private EditText input;
-    private TextView timing;
+    private TextView status;
+    private ImportanceSlider slider;
+    private boolean wantKeyboard;
     private final Runnable autosave = this::save;
 
     private String startKind;
     private long startedAt;
-    private long windowMs;
-    private long keyboardMs;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -93,15 +91,14 @@ public final class NoteActivity extends Activity {
         if (state != null && state.containsKey("created")) {
             String uri = state.getString("uri");
             note = new Note(state.getLong("created"), uri == null ? null : Uri.parse(uri));
+            slider.setValue(state.getInt("importance"));
+            showImportance();
         } else {
             note = new Note(System.currentTimeMillis(), null);
         }
     }
 
     private void buildUi() {
-        root = new FrameLayout(this);
-        root.setOnClickListener(v -> close());
-
         GradientDrawable border = new GradientDrawable();
         border.setColor(0xFF1E1E1E);
         border.setCornerRadius(dp(14));
@@ -111,7 +108,6 @@ public final class NoteActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(border);
         box.setPadding(dp(16), dp(12), dp(16), dp(10));
-        box.setClickable(true); // taps on the box must not close it
 
         input = new EditText(this);
         input.setId(android.R.id.edit); // an id lets Android restore the text
@@ -130,49 +126,72 @@ public final class NoteActivity extends Activity {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable s) {
-                dirty = true;
-                input.removeCallbacks(autosave);
-                input.postDelayed(autosave, AUTOSAVE_DELAY_MS);
+                changed();
             }
         });
         box.addView(input, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        timing = new TextView(this);
-        timing.setTextSize(11);
-        timing.setTextColor(0xFF8A8A8A);
-        timing.setPadding(0, dp(8), 0, 0);
-        timing.setText(" ");
-        box.addView(timing);
+        status = new TextView(this);
+        status.setTextSize(13);
+        status.setTextColor(0xFFB0B0B0);
+        status.setPadding(0, dp(8), 0, 0);
+        box.addView(status);
 
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP);
-        lp.setMargins(dp(16), dp(32), dp(16), 0);
-        root.addView(box, lp);
-
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            Insets bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            v.setPadding(bars.left, bars.top, bars.right, 0);
-            return insets;
+        slider = new ImportanceSlider(this, value -> {
+            showImportance();
+            changed();
         });
-        root.setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
-                WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
-            @Override
-            public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> running) {
-                return insets;
-            }
+        showImportance();
+        root = new OverlayLayout(this, box, slider, new GesturePad(this, this::onGesture));
+    }
 
-            @Override
-            public void onEnd(WindowInsetsAnimation animation) {
-                WindowInsets now = root.getRootWindowInsets();
-                if (keyboardMs == 0 && now != null && now.isVisible(WindowInsets.Type.ime())
-                        && (animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                    keyboardMs = SystemClock.uptimeMillis() - startedAt;
-                    showTiming();
-                }
-            }
-        });
+    private void showImportance() {
+        status.setText("Importance " + slider.getValue());
+    }
+
+    private void changed() {
+        dirty = true;
+        input.removeCallbacks(autosave);
+        input.postDelayed(autosave, AUTOSAVE_DELAY_MS);
+    }
+
+    private void onGesture(Gesture gesture) {
+        if (gesture == null) {
+            status.setText("Gesture not recognized");
+            return;
+        }
+        switch (gesture.action) {
+            case SEND:
+                send();
+                break;
+            case SETTINGS:
+                startActivity(new Intent(this, SettingsActivity.class));
+                break;
+            default:
+                status.setText(gesture.arrows + "  " + gesture.label + ": " + gesture.action.label);
+        }
+    }
+
+    /** Stores the note, then hides. If storing fails, the note stays on screen. */
+    private void send() {
+        save();
+        Note target = note;
+        // Runs after the save above, and after its failure handler if it failed.
+        IO.execute(() -> runOnUiThread(() -> {
+            if (note != target || dirty) return;
+            startNewNote();
+            moveTaskToBack(true);
+        }));
+    }
+
+    private void startNewNote() {
+        note = new Note(System.currentTimeMillis(), null);
+        input.setText("");
+        slider.setValue(ImportanceSlider.MIN);
+        showImportance();
+        input.removeCallbacks(autosave);
+        dirty = false;
     }
 
     @Override
@@ -187,13 +206,20 @@ public final class NoteActivity extends Activity {
         super.onNewIntent(intent);
         beginTiming("hot", SystemClock.uptimeMillis());
         save();
-        note = new Note(System.currentTimeMillis(), null);
-        input.setText("");
-        input.removeCallbacks(autosave);
-        dirty = false;
-        timing.setText(" ");
+        startNewNote();
         input.requestFocus();
+        wantKeyboard = true;
         measureNextFrame();
+    }
+
+    /** The keyboard may have been dismissed before the last note was sent. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && wantKeyboard) {
+            wantKeyboard = false;
+            root.getWindowInsetsController().show(WindowInsets.Type.ime());
+        }
     }
 
     @Override
@@ -217,11 +243,13 @@ public final class NoteActivity extends Activity {
     protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putLong("created", note.created);
+        out.putInt("importance", slider.getValue());
         if (note.uri != null) out.putString("uri", note.uri.toString());
     }
 
     /** Hide rather than finish, so the next launch can reuse this window. */
-    private void close() {
+    @Override
+    public void onBackPressed() {
         save();
         moveTaskToBack(true);
     }
@@ -231,11 +259,12 @@ public final class NoteActivity extends Activity {
         if (!dirty) return;
         dirty = false;
         String text = input.getText().toString();
+        int importance = slider.getValue();
         Note target = note;
         ContentResolver resolver = getApplicationContext().getContentResolver();
         IO.execute(() -> {
             try {
-                write(resolver, target, text);
+                write(resolver, target, importance, text);
             } catch (Exception e) {
                 Log.e(TAG, "Save failed", e);
                 runOnUiThread(() -> {
@@ -246,16 +275,20 @@ public final class NoteActivity extends Activity {
         });
     }
 
-    private static void write(ContentResolver resolver, Note note, String text) throws IOException {
-        if (note.uri == null) {
-            if (text.trim().isEmpty()) return;
-            note.uri = create(resolver, note);
+    private static void write(ContentResolver resolver, Note note, int importance, String text)
+            throws IOException {
+        if (text.trim().isEmpty()) { // nothing written, or everything erased again
+            if (note.uri != null) resolver.delete(note.uri, null, null);
+            note.uri = null;
+            return;
         }
+        String content = "---\nimportance: " + importance + "\n---\n\n" + text;
+        if (note.uri == null) note.uri = create(resolver, note);
         try {
-            overwrite(resolver, note.uri, text);
+            overwrite(resolver, note.uri, content);
         } catch (FileNotFoundException e) { // deleted behind our back
             note.uri = create(resolver, note);
-            overwrite(resolver, note.uri, text);
+            overwrite(resolver, note.uri, content);
         }
     }
 
@@ -281,28 +314,14 @@ public final class NoteActivity extends Activity {
     private void beginTiming(String kind, long start) {
         startKind = kind;
         startedAt = start;
-        windowMs = 0;
-        keyboardMs = 0;
     }
 
     private void measureNextFrame() {
-        root.getViewTreeObserver().registerFrameCommitCallback(() -> {
-            long now = SystemClock.uptimeMillis();
-            root.post(() -> {
-                if (windowMs == 0) {
-                    windowMs = now - startedAt;
-                    showTiming();
-                }
-            });
-        });
+        String kind = startKind;
+        long start = startedAt;
+        root.getViewTreeObserver().registerFrameCommitCallback(() ->
+                Log.i(TAG, kind + " start: " + (SystemClock.uptimeMillis() - start) + " ms"));
         root.invalidate();
-    }
-
-    private void showTiming() {
-        String text = startKind + " start · box " + (windowMs == 0 ? "…" : windowMs + " ms")
-                + " · keyboard " + (keyboardMs == 0 ? "…" : keyboardMs + " ms");
-        timing.setText(text);
-        Log.i(TAG, text);
     }
 
     private int dp(float value) {

@@ -19,6 +19,10 @@ if [ ! -f "$KEY" ]; then
      -alias quicknote -keyalg RSA -keysize 3072 -validity 10000 -dname CN=QuickNote)
 fi
 
+mkdir build/test
+javac --release 11 -d build/test app/src/com/quicknote/app/{Gesture,StrokeRecognizer}.java $(find test -name '*.java')
+java -cp build/test com.quicknote.app.StrokeRecognizerTest
+
 "$BT/aapt2" compile --dir app/res -o build/res.zip
 "$BT/aapt2" link build/res.zip -I "$JAR" --manifest app/AndroidManifest.xml \
   --min-sdk-version 30 --target-sdk-version 36 \
