@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.graphics.Insets;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.Log;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.EditText;
@@ -14,14 +15,26 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-/** Sets what gestures and buttons do, and the history size. Loaded only when opened. */
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.function.IntConsumer;
+
+/** All settings. Loaded only when opened. */
 public final class SettingsActivity extends Activity {
+    private static final int PICK_VAULT = 1;
+
     private TriggerSettings settings;
+    private Vault vault;
+    private TextView vaultName;
+    private TextView folderName;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         settings = new TriggerSettings(this);
+        NoteStore store = NoteStore.get(this);
+        vault = store.vault;
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(24), dp(16), dp(24), dp(24));
@@ -31,13 +44,36 @@ public final class SettingsActivity extends Activity {
         for (Trigger t : Trigger.values()) if (!t.isButton()) list.addView(row(t));
         list.addView(section("Volume buttons"));
         for (Trigger t : Trigger.values()) if (t.isButton()) list.addView(row(t));
+        list.addView(row("−", "Volume down, hold", text("Delete note (fixed)", 14, 0xFF8A8A8A)));
+        TextView seconds = text(Integer.toString(store.getDeleteSeconds()), 14, 0xFFFFC94D);
+        LinearLayout secondsRow = row("", "Seconds to hold to delete", seconds);
+        secondsRow.setOnClickListener(v -> chooseNumber("Seconds to hold",
+                NoteStore.MAX_DELETE_SECONDS, seconds, store::setDeleteSeconds));
+        list.addView(secondsRow);
+
+        list.addView(section("Obsidian"));
+        vaultName = text("", 14, 0xFFFFC94D);
+        LinearLayout vaultRow = row("", "Vault", vaultName);
+        vaultRow.setOnClickListener(v -> chooseVault());
+        list.addView(vaultRow);
+        folderName = text("", 14, 0xFFFFC94D);
+        LinearLayout folderRow = row("", "Folder for notes", folderName);
+        folderRow.setOnClickListener(v -> {
+            if (vault.isConnected()) chooseFolder(new ArrayList<>(Collections.singletonList(vault.root())));
+            else toast("Choose a vault first");
+        });
+        list.addView(folderRow);
+        showVault();
+
         list.addView(section("History"));
         LinearLayout open = row("", "View history", text("", 14, 0));
         open.setOnClickListener(v -> startActivity(new Intent(this, HistoryActivity.class)));
         list.addView(open);
-        TextView limit = text(Integer.toString(NoteStore.get(this).getHistoryLimit()), 14, 0xFFFFC94D);
+        TextView limit = text(Integer.toString(store.getHistoryLimit()), 14, 0xFFFFC94D);
         LinearLayout limitRow = row("", "Notes to remember", limit);
-        limitRow.setOnClickListener(v -> chooseLimit(limit));
+        limitRow.setOnClickListener(v -> chooseNumber("Notes to remember",
+                NoteStore.MAX_HISTORY_LIMIT, limit,
+                n -> NoteStore.IO.execute(() -> store.setHistoryLimit(n))));
         list.addView(limitRow);
 
         ScrollView scroll = new ScrollView(this);
@@ -96,33 +132,131 @@ public final class SettingsActivity extends Activity {
                 .show();
     }
 
-    private void chooseLimit(TextView view) {
+    private void chooseNumber(String title, int max, TextView view, IntConsumer save) {
         EditText number = new EditText(this);
         number.setInputType(InputType.TYPE_CLASS_NUMBER);
         number.setText(view.getText());
         number.selectAll();
         new AlertDialog.Builder(this)
-                .setTitle("Notes to remember (1 to " + NoteStore.MAX_HISTORY_LIMIT + ")")
+                .setTitle(title + " (1 to " + max + ")")
                 .setView(number)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Save", (dialog, which) -> {
-                    int limit;
+                    int value;
                     try {
-                        limit = Integer.parseInt(number.getText().toString());
+                        value = Integer.parseInt(number.getText().toString());
                     } catch (NumberFormatException e) {
-                        limit = 0;
+                        value = 0;
                     }
-                    if (limit < 1 || limit > NoteStore.MAX_HISTORY_LIMIT) {
-                        Toast.makeText(this, "Not changed: enter 1 to " + NoteStore.MAX_HISTORY_LIMIT,
-                                Toast.LENGTH_LONG).show();
+                    if (value < 1 || value > max) {
+                        toast("Not changed: enter 1 to " + max);
                         return;
                     }
-                    int chosen = limit;
-                    view.setText(Integer.toString(chosen));
-                    NoteStore store = NoteStore.get(this);
-                    NoteStore.IO.execute(() -> store.setHistoryLimit(chosen));
+                    view.setText(Integer.toString(value));
+                    save.accept(value);
                 })
                 .show();
+    }
+
+    // Obsidian
+
+    private void showVault() {
+        boolean connected = vault.isConnected();
+        vaultName.setText(connected ? vault.vaultName() : "Not set");
+        vaultName.setTextColor(connected ? 0xFFFFC94D : 0xFF8A8A8A);
+        folderName.setText(!connected ? "" : vault.folderName().isEmpty() ? "Top of vault" : vault.folderName());
+    }
+
+    private void chooseVault() {
+        if (!vault.isConnected()) {
+            pickVault();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(vault.vaultName())
+                .setItems(new String[] {"Choose another vault", "Stop pushing notes"}, (dialog, which) -> {
+                    if (which == 0) pickVault();
+                    else background(vault::disconnect, this::showVault);
+                })
+                .show();
+    }
+
+    private void pickVault() {
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_VAULT);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_VAULT || result != RESULT_OK || data == null || data.getData() == null) return;
+        boolean[] looksRight = new boolean[1];
+        background(() -> {
+            vault.connect(data.getData());
+            for (Vault.Folder f : vault.foldersIn(vault.root().id)) {
+                looksRight[0] |= f.name.equals(".obsidian");
+            }
+        }, () -> {
+            showVault();
+            if (!looksRight[0]) toast("No Obsidian settings found there. Is this the vault's main folder?");
+            chooseFolder(new ArrayList<>(Collections.singletonList(vault.root())));
+        });
+    }
+
+    /** Browses folders inside the vault. The path starts with the vault itself. */
+    private void chooseFolder(List<Vault.Folder> path) {
+        Vault.Folder here = path.get(path.size() - 1);
+        List<Vault.Folder> folders = new ArrayList<>();
+        background(() -> {
+            for (Vault.Folder f : vault.foldersIn(here.id)) if (!f.name.startsWith(".")) folders.add(f);
+        }, () -> {
+            if (isFinishing() || isDestroyed()) return;
+            String[] names = new String[folders.size()];
+            for (int i = 0; i < names.length; i++) names[i] = folders.get(i).name + " ›";
+            StringBuilder inside = new StringBuilder();
+            for (Vault.Folder f : path.subList(1, path.size())) {
+                inside.append(inside.length() == 0 ? "" : "/").append(f.name);
+            }
+            AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                    .setTitle(here.name)
+                    .setItems(names, (d, which) -> {
+                        path.add(folders.get(which));
+                        chooseFolder(path);
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Push notes here", (d, which) -> background(
+                            () -> vault.setFolder(here.id, inside.toString()), this::showVault));
+            if (path.size() > 1) {
+                dialog.setNeutralButton("Up", (d, which) -> {
+                    path.remove(path.size() - 1);
+                    chooseFolder(path);
+                });
+            }
+            dialog.show();
+        });
+    }
+
+    private interface Work {
+        void run() throws Exception;
+    }
+
+    /** Runs work on the IO thread, then done on the main thread, or reports the failure. */
+    private void background(Work work, Runnable done) {
+        NoteStore.IO.execute(() -> {
+            try {
+                work.run();
+                runOnUiThread(done);
+            } catch (Exception e) {
+                Log.e("QuickNote", "Vault settings failed", e);
+                runOnUiThread(() -> {
+                    showVault();
+                    toast("That did not work: " + e.getMessage());
+                });
+            }
+        });
+    }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
     private TextView section(String title) {

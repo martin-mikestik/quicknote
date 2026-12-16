@@ -25,6 +25,7 @@ final class OverlayLayout extends ViewGroup {
 
     private final View textField;
     private final View gestureField;
+    private final View ring;
     private final Runnable onKeyboardHidden;
     private final float density;
     private Insets bars = Insets.NONE;
@@ -33,14 +34,17 @@ final class OverlayLayout extends ViewGroup {
     private boolean keyboardSeen;
     private ValueAnimator push;
 
-    OverlayLayout(Context context, View textField, View gestureField, Runnable onKeyboardHidden) {
+    OverlayLayout(Context context, View textField, View gestureField, View ring,
+            Runnable onKeyboardHidden) {
         super(context);
         this.textField = textField;
         this.gestureField = gestureField;
+        this.ring = ring;
         this.onKeyboardHidden = onKeyboardHidden;
         density = getResources().getDisplayMetrics().density;
         addView(textField);
         addView(gestureField);
+        addView(ring);
 
         setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(
                 WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
@@ -72,7 +76,7 @@ final class OverlayLayout extends ViewGroup {
         keyboardSeen = false;
     }
 
-    enum Push { UP, LEFT, RIGHT }
+    enum Push { UP, DOWN, LEFT, RIGHT }
 
     /**
      * Pushes the current text field off screen with the next one. Call it just before changing
@@ -93,7 +97,8 @@ final class OverlayLayout extends ViewGroup {
         getOverlay().add(picture);
 
         int dx = direction == Push.LEFT ? -getWidth() : direction == Push.RIGHT ? getWidth() : 0;
-        int dy = direction == Push.UP ? -(top + height) : 0;
+        int dy = direction == Push.UP ? -(top + height)
+                : direction == Push.DOWN ? getHeight() - top : 0;
         textField.setTranslationX(-dx);
         textField.setTranslationY(-dy);
         push = ValueAnimator.ofFloat(0, 1);
@@ -169,6 +174,10 @@ final class OverlayLayout extends ViewGroup {
         int split = top + Math.max(dp(80), fieldHeight);
         place(textField, left, top, right, split);
         place(gestureField, left, split + dp(12), right, Math.max(split + dp(12), bottom));
+        // Centred on the part of the screen the keyboard leaves free.
+        int ringLeft = (r - l - dp(150)) / 2;
+        int ringTop = (height - keyboard - dp(150)) / 2;
+        place(ring, ringLeft, ringTop, ringLeft + dp(150), ringTop + dp(150));
     }
 
     private static void place(View v, int l, int t, int r, int b) {

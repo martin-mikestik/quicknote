@@ -37,6 +37,8 @@ final class NoteStore {
     static final int MAX_HISTORY_LIMIT = 1000;
     private static final String TAG = "QuickNote";
     private static final String FOLDER = "Documents/QuickNote/";
+    static final int MAX_DELETE_SECONDS = 30;
+    private static final String DELETE_SECONDS = "delete_seconds";
     private static final String HISTORY_LIMIT = "history_limit";
     private static NoteStore instance;
 
@@ -67,10 +69,13 @@ final class NoteStore {
     private final Context context;
     private final ContentResolver resolver;
     private History history;
+    /** Its getters are safe on any thread. */
+    final Vault vault;
 
     private NoteStore(Context context) {
         this.context = context;
         resolver = context.getContentResolver();
+        vault = new Vault(context);
     }
 
     /** Does no work, so it is safe at launch. Main thread only. */
@@ -85,12 +90,7 @@ final class NoteStore {
 
     void save(Note note, int importance, String text) throws IOException {
         if (text.trim().isEmpty()) { // nothing written, or everything erased again
-            if (note.uri != null) {
-                resolver.delete(note.uri, null, null);
-                history().remove(ContentUris.parseId(note.uri));
-                writeHistory();
-            }
-            note.uri = null;
+            delete(note);
             return;
         }
         String content = new NoteFile(importance, note.otherFields, text).format();
@@ -103,6 +103,24 @@ final class NoteStore {
             overwrite(note.uri, content);
         }
         if (!note.uri.equals(before)) opened(note);
+        vault.markChanged(ContentUris.parseId(note.uri));
+    }
+
+    /** Deletes the stored note, if any. Returns false if only its copy in the vault is left. */
+    boolean delete(Note note) {
+        if (note.uri == null) return true;
+        long id = ContentUris.parseId(note.uri);
+        resolver.delete(note.uri, null, null);
+        note.uri = null;
+        history().remove(id);
+        writeHistory();
+        try {
+            vault.remove(id);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "Cannot delete from vault", e);
+            return false;
+        }
     }
 
     /** A random stored note other than the given one, weighted by importance, or null. */
@@ -182,6 +200,16 @@ final class NoteStore {
     /** Any thread. */
     int getHistoryLimit() {
         return prefs().getInt(HISTORY_LIMIT, History.DEFAULT_LIMIT);
+    }
+
+    /** Any thread. */
+    int getDeleteSeconds() {
+        return prefs().getInt(DELETE_SECONDS, 3);
+    }
+
+    /** Any thread. */
+    void setDeleteSeconds(int seconds) {
+        prefs().edit().putInt(DELETE_SECONDS, seconds).apply();
     }
 
     void setHistoryLimit(int limit) {

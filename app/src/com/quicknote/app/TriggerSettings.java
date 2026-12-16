@@ -12,6 +12,16 @@ final class TriggerSettings {
     }
 
     Action get(Trigger trigger) {
+        // Settings must stay reachable even if its trigger was removed by an update.
+        if (trigger == Trigger.DOWN_UP) {
+            boolean reachable = false;
+            for (Trigger t : Trigger.values()) reachable |= stored(t) == Action.SETTINGS;
+            if (!reachable) return Action.SETTINGS;
+        }
+        return stored(trigger);
+    }
+
+    private Action stored(Trigger trigger) {
         String name = prefs.getString(trigger.name(), null);
         for (Action a : Action.values()) if (a.name().equals(name)) return a;
         return trigger.defaultAction;

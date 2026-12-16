@@ -58,6 +58,7 @@ public final class NoteActivity extends Activity
     private EditText input;
     private TextView status;
     private VolumeButtons volumeButtons;
+    private HoldRing ring;
     private final Runnable autosave = this::save;
     private final Runnable showImportance = this::showImportance;
 
@@ -134,7 +135,9 @@ public final class NoteActivity extends Activity
         textField.addView(status);
         showImportance();
 
-        root = new OverlayLayout(this, textField, new GesturePad(this, this), this::onKeyboardHidden);
+        ring = new HoldRing(this);
+        root = new OverlayLayout(this, textField, new GesturePad(this, this), ring,
+                this::onKeyboardHidden);
         volumeButtons = new VolumeButtons(root, this);
     }
 
@@ -170,6 +173,7 @@ public final class NoteActivity extends Activity
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus && editing) showKeyboard();
+        if (!hasFocus) volumeButtons.cancel(); // the release may go to another window
     }
 
     @Override
@@ -211,10 +215,10 @@ public final class NoteActivity extends Activity
                 input.setSelection(input.length());
                 break;
             case RANDOM:
-                showStored(current -> store.random(current), "No other notes yet", OverlayLayout.Push.LEFT);
+                showStored(current -> store.random(current), "No other notes yet", OverlayLayout.Push.RIGHT);
                 break;
             case PREVIOUS:
-                showStored(current -> store.previous(current), "No previous note", OverlayLayout.Push.RIGHT);
+                showStored(current -> store.previous(current), "No previous note", OverlayLayout.Push.LEFT);
                 break;
             case CLOSE:
                 close();
@@ -264,6 +268,54 @@ public final class NoteActivity extends Activity
         });
     }
 
+    // Deleting
+
+    @Override
+    public long onDeleteStarted() {
+        if (note.uri == null && input.getText().toString().trim().isEmpty()) return 0;
+        long hold = store.getDeleteSeconds() * 1000L;
+        ring.start(hold);
+        return hold;
+    }
+
+    @Override
+    public void onDeleteStopped() {
+        ring.stop();
+    }
+
+    @Override
+    public void onDelete() {
+        Note target = note;
+        input.removeCallbacks(autosave);
+        dirty = false;
+        IO.execute(() -> {
+            String message;
+            boolean deleted = false;
+            try {
+                message = store.delete(target) ? "Deleted" : "Deleted here, but not in Obsidian";
+                deleted = true;
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Cannot delete", e);
+                message = "Could not delete";
+            }
+            boolean done = deleted;
+            String result = message;
+            runOnUiThread(() -> {
+                if (note != target) return;
+                if (done) {
+                    showImportance();
+                    root.pushTextField(OverlayLayout.Push.DOWN);
+                    setNote(Note.fresh(), ImportanceDrag.MIN, "");
+                } else {
+                    changed(); // keep whatever was not saved yet
+                }
+                flash(result);
+            });
+        });
+    }
+
+    // Stored notes
+
     private interface Loader {
         /** Runs on the IO thread. Returns null if there is no such note. */
         NoteStore.Stored load(Note current) throws Exception;
@@ -310,12 +362,13 @@ public final class NoteActivity extends Activity
         editOnResume = false;
         setEditing(false);
         if (note.uri == null || ContentUris.parseId(note.uri) != id) {
-            showStored(current -> store.load(id), "That note is gone", OverlayLayout.Push.LEFT);
+            showStored(current -> store.load(id), "That note is gone", OverlayLayout.Push.RIGHT);
         }
         return true;
     }
 
     private void setNote(Note newNote, int newImportance, String text) {
+        volumeButtons.cancelDelete(); // it was meant for the old note
         note = newNote;
         importance = newImportance;
         input.setText(text);
@@ -372,8 +425,24 @@ public final class NoteActivity extends Activity
         IO.execute(() -> runOnUiThread(() -> {
             if (note != target || target.saveFailed) return;
             if (dirty) afterSaving(next); // typed in the meantime
-            else next.run();
+            else {
+                next.run();
+                pushToVault();
+            }
         }));
+    }
+
+    /** Copies changed notes to Obsidian. Done when leaving a note, not on every autosave. */
+    private void pushToVault() {
+        IO.execute(() -> {
+            try {
+                store.vault.pushChanged(store);
+            } catch (Exception e) {
+                Log.e(TAG, "Cannot push to vault", e);
+                runOnUiThread(() -> Toast.makeText(this,
+                        "Saved, but not pushed to Obsidian. Will try again.", Toast.LENGTH_LONG).show());
+            }
+        });
     }
 
     // Lifecycle
@@ -402,6 +471,7 @@ public final class NoteActivity extends Activity
         editOnResume = editing;
         volumeButtons.cancel();
         save();
+        pushToVault();
     }
 
     @Override
