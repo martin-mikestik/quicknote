@@ -4,13 +4,17 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Insets;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.InputType;
 import android.util.Log;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,6 +43,9 @@ public final class SettingsActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(24), dp(16), dp(24), dp(24));
         list.addView(text("Settings", 28, 0xFFFFFFFF));
+        list.addView(section("Fonts"));
+        list.addView(fontRow("Interface", Fonts.Use.INTERFACE));
+        list.addView(fontRow("Notes", Fonts.Use.NOTES));
         list.addView(section("Gestures"));
         list.addView(row("↑↓", "Up, then down", text("Importance (fixed)", 14, 0xFF8A8A8A)));
         for (Trigger t : Trigger.values()) if (!t.isButton()) list.addView(row(t));
@@ -77,6 +84,7 @@ public final class SettingsActivity extends Activity {
         list.addView(limitRow);
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setId(android.R.id.list); // an id lets Android restore the position
         scroll.setFillViewport(true);
         scroll.addView(list);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -118,7 +126,7 @@ public final class SettingsActivity extends Activity {
         Action[] actions = Action.values();
         String[] labels = new String[actions.length];
         for (int i = 0; i < actions.length; i++) labels[i] = actions[i].label;
-        new AlertDialog.Builder(this)
+        show(new AlertDialog.Builder(this)
                 .setTitle(t.symbol + "  " + t.label)
                 .setSingleChoiceItems(labels, settings.get(t).ordinal(), (dialog, which) -> {
                     if (settings.set(t, actions[which])) {
@@ -128,8 +136,7 @@ public final class SettingsActivity extends Activity {
                                 Toast.LENGTH_LONG).show();
                     }
                     dialog.dismiss();
-                })
-                .show();
+                }));
     }
 
     private void chooseNumber(String title, int max, TextView view, IntConsumer save) {
@@ -137,7 +144,7 @@ public final class SettingsActivity extends Activity {
         number.setInputType(InputType.TYPE_CLASS_NUMBER);
         number.setText(view.getText());
         number.selectAll();
-        new AlertDialog.Builder(this)
+        show(new AlertDialog.Builder(this)
                 .setTitle(title + " (1 to " + max + ")")
                 .setView(number)
                 .setNegativeButton("Cancel", null)
@@ -154,8 +161,7 @@ public final class SettingsActivity extends Activity {
                     }
                     view.setText(Integer.toString(value));
                     save.accept(value);
-                })
-                .show();
+                }));
     }
 
     // Obsidian
@@ -172,13 +178,12 @@ public final class SettingsActivity extends Activity {
             pickVault();
             return;
         }
-        new AlertDialog.Builder(this)
+        show(new AlertDialog.Builder(this)
                 .setTitle(vault.vaultName())
                 .setItems(new String[] {"Choose another vault", "Stop pushing notes"}, (dialog, which) -> {
                     if (which == 0) pickVault();
                     else background(vault::disconnect, this::showVault);
-                })
-                .show();
+                }));
     }
 
     private void pickVault() {
@@ -231,7 +236,7 @@ public final class SettingsActivity extends Activity {
                     chooseFolder(path);
                 });
             }
-            dialog.show();
+            show(dialog);
         });
     }
 
@@ -259,6 +264,62 @@ public final class SettingsActivity extends Activity {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 
+    // Fonts
+
+    private LinearLayout fontRow(String label, Fonts.Use use) {
+        AppFont chosen = Fonts.chosen(this, use);
+        TextView name = text(chosen.label, 14, 0xFFFFC94D);
+        name.setTypeface(Fonts.load(this, chosen));
+        LinearLayout row = row("", label, name);
+        row.setOnClickListener(v -> chooseFont(label, use));
+        return row;
+    }
+
+    /** Lists the fonts, each name written in its own font. */
+    private void chooseFont(String label, Fonts.Use use) {
+        AppFont[] fonts = AppFont.values();
+        String[] names = new String[fonts.length];
+        for (int i = 0; i < names.length; i++) names[i] = fonts[i].label;
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(
+                this, android.R.layout.simple_list_item_single_choice, names) {
+            @Override
+            public View getView(int i, View reused, ViewGroup parent) {
+                TextView view = (TextView) super.getView(i, reused, parent);
+                view.setTypeface(Fonts.load(SettingsActivity.this, fonts[i]));
+                return view;
+            }
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(label + " font")
+                .setSingleChoiceItems(adapter, Fonts.chosen(this, use).ordinal(), (dialog, which) -> {
+                    Fonts.choose(this, use, fonts[which]);
+                    dialog.dismiss();
+                    recreate(); // redraws this screen in the new font
+                })
+                .show();
+    }
+
+    /** Shows a dialog in the interface font. */
+    private void show(AlertDialog.Builder builder) {
+        AlertDialog dialog = builder.show();
+        Typeface face = Fonts.get(this, Fonts.Use.INTERFACE);
+        setFont(dialog.getWindow().getDecorView(), face);
+        ListView items = dialog.getListView();
+        if (items == null) return;
+        // The list creates its rows later.
+        items.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) { setFont(child, face); }
+            @Override public void onChildViewRemoved(View parent, View child) { }
+        });
+    }
+
+    private static void setFont(View view, Typeface face) {
+        if (view instanceof TextView) ((TextView) view).setTypeface(face);
+        if (!(view instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) setFont(group.getChildAt(i), face);
+    }
+
     private TextView section(String title) {
         TextView view = text(title, 14, 0xFFFFC94D);
         view.setPadding(0, dp(20), 0, dp(4));
@@ -270,6 +331,7 @@ public final class SettingsActivity extends Activity {
         view.setText(value);
         view.setTextSize(size);
         view.setTextColor(color);
+        view.setTypeface(Fonts.get(this, Fonts.Use.INTERFACE));
         return view;
     }
 

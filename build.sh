@@ -24,8 +24,13 @@ javac --release 11 -d build/test app/src/com/quicknote/app/{Action,Trigger,Histo
 java -cp build/test com.quicknote.app.StrokeRecognizerTest
 java -cp build/test com.quicknote.app.LogicTest
 
+# Every font offered in settings must have its file and licence.
+for f in $(sed -nE 's/^    [A-Z_]+\("[^"]+", "([a-z_]+)", .*/\1/p' app/src/com/quicknote/app/AppFont.java); do
+  [ -s "app/assets/fonts/$f.ttf" ] && [ -s "app/assets/fonts/licenses/$f-OFL.txt" ] || { echo "missing font $f"; exit 1; }
+done
+
 "$BT/aapt2" compile --dir app/res -o build/res.zip
-"$BT/aapt2" link build/res.zip -I "$JAR" --manifest app/AndroidManifest.xml \
+"$BT/aapt2" link build/res.zip -I "$JAR" -A app/assets -0 .ttf --manifest app/AndroidManifest.xml \
   --min-sdk-version 30 --target-sdk-version 36 \
   --version-code "$CODE" --version-name "$NAME" -o build/unaligned.apk
 javac -Xlint:all,-options --release 11 -cp "$JAR" -d build/classes $(find app/src -name '*.java')

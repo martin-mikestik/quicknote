@@ -47,6 +47,7 @@ public final class HistoryActivity extends Activity {
                 view.setOrientation(LinearLayout.VERTICAL);
                 view.setPadding(dp(24), dp(12), dp(24), dp(12));
                 TextView title = text(16, 0xFFFFFFFF);
+                title.setTypeface(Fonts.get(HistoryActivity.this, Fonts.Use.NOTES));
                 title.setSingleLine();
                 title.setEllipsize(TextUtils.TruncateAt.END);
                 view.addView(title);
@@ -112,6 +113,7 @@ public final class HistoryActivity extends Activity {
         TextView view = new TextView(this);
         view.setTextSize(size);
         view.setTextColor(color);
+        view.setTypeface(Fonts.get(this, Fonts.Use.INTERFACE));
         return view;
     }
 

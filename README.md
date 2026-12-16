@@ -10,6 +10,7 @@ An Android note box built to open as fast as possible. It floats over the dimmed
 - **History** (in settings): the latest notes shown, 50 by default. Tap one to show it.
 - **Delete**: hold volume down until the ring fills, 3 seconds by default. Let go to cancel.
 - **Obsidian** (in settings): pick a vault and a folder in it. Notes changed from then on are copied there when you leave them, named after their creation time. The copy goes one way. A copy edited in Obsidian is never overwritten or deleted; later changes go to a new file.
+- **Fonts** (in settings): one for the interface and one for notes, from ten bundled fonts or the phone's own. They come unmodified from Google Fonts under the SIL Open Font License; the licences are in `app/assets/fonts/licenses`.
 - Back hides the keyboard, then closes the app. Notes are kept even if not sent; erasing all the text of a note deletes it.
 - Notes are Markdown files in `Documents/QuickNote`, with `importance` in the front matter.
 

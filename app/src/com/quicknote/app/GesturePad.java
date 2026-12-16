@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Typeface;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
@@ -57,6 +58,11 @@ final class GesturePad extends View {
         number.setTextAlign(Paint.Align.CENTER);
         number.setTextSize(72 * density);
         number.setFakeBoldText(true);
+    }
+
+    void setTypeface(Typeface face) {
+        number.setTypeface(face);
+        invalidate();
     }
 
     @Override

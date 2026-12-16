@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -59,6 +60,7 @@ public final class NoteActivity extends Activity
     private TextView status;
     private VolumeButtons volumeButtons;
     private HoldRing ring;
+    private GesturePad gestureField;
     private final Runnable autosave = this::save;
     private final Runnable showImportance = this::showImportance;
 
@@ -78,6 +80,7 @@ public final class NoteActivity extends Activity
                     : Process.getStartUptimeMillis());
         }
 
+        Fonts.prepare(this);
         store = NoteStore.get(this);
         if (state != null && state.containsKey("created")) {
             String uri = state.getString("uri");
@@ -136,9 +139,18 @@ public final class NoteActivity extends Activity
         showImportance();
 
         ring = new HoldRing(this);
-        root = new OverlayLayout(this, textField, new GesturePad(this, this), ring,
+        gestureField = new GesturePad(this, this);
+        applyFonts();
+        root = new OverlayLayout(this, textField, gestureField, ring,
                 this::onKeyboardHidden);
         volumeButtons = new VolumeButtons(root, this);
+    }
+
+    private void applyFonts() {
+        input.setTypeface(Fonts.get(this, Fonts.Use.NOTES));
+        Typeface face = Fonts.get(this, Fonts.Use.INTERFACE);
+        status.setTypeface(face);
+        gestureField.setTypeface(face);
     }
 
     // Editing and read-only
@@ -179,6 +191,7 @@ public final class NoteActivity extends Activity
     @Override
     protected void onResume() {
         super.onResume();
+        applyFonts(); // does nothing unless they were changed in settings
         if (editOnResume) {
             editOnResume = false;
             setEditing(true);
