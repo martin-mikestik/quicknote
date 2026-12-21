@@ -35,6 +35,8 @@ final class OverlayLayout extends ViewGroup {
     private boolean keyboardSeen;
     private ValueAnimator push;
     private static final long PUSH_MS = 240;
+    /** A sent note flies off faster; the smoke is tuned to this. */
+    private static final long SEND_MS = 140;
     /** Made on the first send, so launching does not pay for it. */
     private SmokeView smoke;
 
@@ -106,7 +108,7 @@ final class OverlayLayout extends ViewGroup {
         textField.setTranslationX(-dx);
         textField.setTranslationY(-dy);
         push = ValueAnimator.ofFloat(0, 1);
-        push.setDuration(PUSH_MS);
+        push.setDuration(direction == Push.UP ? SEND_MS : PUSH_MS);
         push.setInterpolator(new DecelerateInterpolator(1.5f));
         push.addUpdateListener(a -> {
             float done = (float) a.getAnimatedValue();
@@ -139,7 +141,7 @@ final class OverlayLayout extends ViewGroup {
             addView(smoke);
         }
         RectF rect = new RectF(textField.getLeft(), textField.getTop(), textField.getRight(), textField.getBottom());
-        smoke.play(rect, -(textField.getTop() + textField.getHeight()), PUSH_MS, colors);
+        smoke.play(rect, -(textField.getTop() + textField.getHeight()), SEND_MS, colors);
     }
 
     /** Frees the smoke's GPU memory; it is made again on the next send. */

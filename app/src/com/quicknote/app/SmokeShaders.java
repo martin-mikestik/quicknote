@@ -17,9 +17,9 @@ final class SmokeShaders {
             + "    void main(){ vec2 d = vUv - point; d.x *= aspect; float g = exp(-dot(d,d)/(radius*radius));\n"
             + "      o = texture(src, vUv) + value*g; }"},
         {"advect", "#version 300 es\n"
-            + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D vel; uniform sampler2D src; uniform vec2 simTexel; uniform float dt; uniform float fade; uniform float edge;\n"
+            + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D vel; uniform sampler2D src; uniform vec2 simTexel; uniform float dt; uniform float fade; uniform float edge; uniform float edgeStart;\n"
             + "    void main(){ vec2 p = vUv - dt*texture(vel, vUv).xy*simTexel;\n"
-            + "      float f = fade + edge*smoothstep(0.82, 1.0, vUv.y);\n"
+            + "      float f = fade + edge*smoothstep(edgeStart, 1.0, vUv.y);\n"
             + "      o = texture(src, p) / (1.0 + f*dt); }"},
         {"curl", "#version 300 es\n"
             + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D vel;\n"
@@ -42,11 +42,11 @@ final class SmokeShaders {
             + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D p; uniform sampler2D vel;\n"
             + "    void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x; vec2 v=texture(vel,vUv).xy-vec2(R-L,T-B); o=vec4(v,0.,1.); }"},
         {"display", "#version 300 es\n"
-            + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D dye; uniform vec2 dyeTexel; uniform float density; uniform float light; uniform float fade;\n"
-            + "    void main(){ vec4 d = texture(dye, vUv); float a = 1. - exp(-d.a*density);\n"
+            + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform float density; uniform float light; uniform float fade;\n"
+            + "    void main(){ vec2 q = vec2(vUv.x, vUv.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);\n"
             + "      vec3 c = d.rgb / max(d.a, 1e-4);\n"
-            + "      float dx = texture(dye, vUv+vec2(dyeTexel.x,0.)).a - texture(dye, vUv-vec2(dyeTexel.x,0.)).a;\n"
-            + "      float dy = texture(dye, vUv+vec2(0.,dyeTexel.y)).a - texture(dye, vUv-vec2(0.,dyeTexel.y)).a;\n"
+            + "      float dx = texture(dye, q+vec2(dyeTexel.x,0.)).a - texture(dye, q-vec2(dyeTexel.x,0.)).a;\n"
+            + "      float dy = texture(dye, q+vec2(0.,dyeTexel.y)).a - texture(dye, q-vec2(0.,dyeTexel.y)).a;\n"
             + "      vec3 n = normalize(vec3(-dx*6., -dy*6., 1.));\n"
             + "      float shade = mix(1., 0.72 + 0.45*dot(n, normalize(vec3(-0.3, 0.8, 0.6))), light);\n"
             + "      a *= fade; o = vec4(clamp(c*shade, 0., 1.)*a, a); }"},

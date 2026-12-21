@@ -52,20 +52,20 @@
 "use strict";
 // ---- parameters (the Android port uses the same names and values) ----
 const P = {
-  duration:     {v: 1500, min: 600, max: 3000, step: 50,  label: "Duration (ms)"},
-  flyMs:        {v: 240,  min: 120, max: 600,  step: 10,  label: "Text field flight (ms)"},
-  puffs:        {v: 4,    min: 1,   max: 12,   step: 1,   label: "Puffs per frame"},
-  puffSize:     {v: 0.035, min: 0.01, max: 0.08, step: 0.005, label: "Puff size"},
-  emit:         {v: 1.0,  min: 0.2, max: 3,    step: 0.05, label: "Smoke amount"},
-  wake:         {v: 0.45, min: 0,   max: 1,    step: 0.05, label: "Wake (pull of the field)"},
-  buoyancy:     {v: 0.6,  min: 0,   max: 5,    step: 0.1, label: "Buoyancy"},
-  curl:         {v: 28,   min: 0,   max: 60,   step: 1,   label: "Swirl (vorticity)"},
-  turbulence:   {v: 1.0,  min: 0,   max: 3,    step: 0.05, label: "Sideways scatter"},
+  duration:     {v: 1550, min: 600, max: 3000, step: 50,  label: "Duration (ms)"},
+  flyMs:        {v: 140,  min: 120, max: 600,  step: 10,  label: "Text field flight (ms)"},
+  puffs:        {v: 3,    min: 1,   max: 12,   step: 1,   label: "Puffs per frame"},
+  puffSize:     {v: 0.08, min: 0.01, max: 0.08, step: 0.005, label: "Puff size"},
+  emit:         {v: 0.3,  min: 0.2, max: 3,    step: 0.05, label: "Smoke amount"},
+  wake:         {v: 0.8, min: 0,   max: 1,    step: 0.05, label: "Wake (pull of the field)"},
+  buoyancy:     {v: 3.2,  min: 0,   max: 5,    step: 0.1, label: "Buoyancy"},
+  curl:         {v: 60,   min: 0,   max: 60,   step: 1,   label: "Swirl (vorticity)"},
+  turbulence:   {v: 3,  min: 0,   max: 3,    step: 0.05, label: "Sideways scatter"},
   dyeFade:      {v: 0.9,  min: 0,   max: 4,    step: 0.05, label: "Smoke fade"},
-  velFade:      {v: 0.4,  min: 0,   max: 4,    step: 0.05, label: "Motion fade"},
-  room:         {v: 0.6,  min: 0,   max: 1.5,  step: 0.05, label: "Room above screen (0 = wall)"},
-  topFade:      {v: 6,    min: 0,   max: 20,   step: 0.5, label: "Fade at top edge"},
-  density:      {v: 1.6,  min: 0.5, max: 6,    step: 0.1, label: "Opacity"},
+  velFade:      {v: 1.35,  min: 0,   max: 4,    step: 0.05, label: "Motion fade"},
+  room:         {v: 1.5,  min: 0,   max: 1.5,  step: 0.05, label: "Room above screen (0 = wall)"},
+  topFade:      {v: 20,    min: 0,   max: 20,   step: 0.5, label: "Fade at top edge"},
+  density:      {v: 1.8,  min: 0.5, max: 6,    step: 0.1, label: "Opacity"},
   light:        {v: 0.5,  min: 0,   max: 1,    step: 0.05, label: "Shading"},
 };
 const SIM_RES = 128, DYE_RES = 512, PRESSURE_ITER = 20;

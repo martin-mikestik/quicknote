@@ -33,19 +33,25 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
     private static final String TAG = "QuickNote";
 
     // The prototype's parameters.
-    private static final float DURATION_MS = 1500;
-    private static final float PUFFS_PER_SECOND = 4 * 60; // the prototype made 4 a frame at 60 fps
-    private static final float PUFF_SIZE = 0.035f;
-    private static final float EMIT = 1.0f;
-    private static final float WAKE = 0.45f;
-    private static final float BUOYANCY = 0.6f;
-    private static final float CURL = 28;
-    private static final float TURBULENCE = 1.0f;
+    private static final float DURATION_MS = 1550;
+    private static final float PUFFS_PER_SECOND = 3 * 60; // the prototype made 3 a frame at 60 fps
+    private static final float PUFF_SIZE = 0.08f;
+    private static final float EMIT = 0.3f;
+    private static final float WAKE = 0.8f;
+    private static final float BUOYANCY = 3.2f;
+    private static final float CURL = 60;
+    private static final float TURBULENCE = 3;
     private static final float DYE_FADE = 0.9f;
-    private static final float VEL_FADE = 0.4f;
-    private static final float TOP_FADE = 6;
-    private static final float DENSITY = 1.6f;
+    private static final float VEL_FADE = 1.35f;
+    /** Hidden height above the screen, as a share of the screen: smoke rises into it instead of bouncing. */
+    private static final float ROOM = 1.5f;
+    private static final float TOP_FADE = 20;
+    private static final float DENSITY = 1.8f;
     private static final float LIGHT = 0.5f;
+    /** The part of the simulation's height that is on screen. */
+    private static final float VIEW_H = 1 / (1 + ROOM);
+    /** Where smoke starts fading: the top of the screen, or near it without room above. */
+    private static final float EDGE_START = ROOM > 0 ? VIEW_H : 0.82f;
     private static final int SIM_RES = 128;
     private static final int DYE_RES = 512;
     private static final int PRESSURE_ITER = 20;
@@ -216,11 +222,11 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             if (w == width && h == height) return;
             width = w;
             height = h;
-            aspect = (float) w / h;
-            simH = SIM_RES;
-            simW = Math.max(8, Math.round(SIM_RES * aspect));
-            dyeH = DYE_RES;
-            dyeW = Math.max(8, Math.round(DYE_RES * aspect));
+            aspect = (float) w / h * VIEW_H; // of the whole simulation, room included
+            simH = Math.round(SIM_RES / VIEW_H);
+            simW = Math.max(8, Math.round(SIM_RES * (float) w / h));
+            dyeH = Math.round(DYE_RES / VIEW_H);
+            dyeW = Math.max(8, Math.round(DYE_RES * (float) w / h));
             resetFields();
         }
 
@@ -394,7 +400,7 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             f.swap();
         }
 
-        /** Bottom edge of the text field at a moment, in texture coordinates (y up). */
+        /** Bottom edge of the text field at a moment, as a share of the screen height (y up). */
         private float bottomAt(float ms) {
             float k = Math.min(1, ms / flyMs);
             float eased = 1 - (float) Math.pow(1 - k, 3); // DecelerateInterpolator(1.5)
@@ -406,15 +412,15 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             if (ms < flyMs) { // puffs along the trailing edge while the field flies
                 float bottom = bottomAt(ms);
                 float before = bottomAt(Math.max(0, ms - dt * 1000));
-                float vy = (bottom - before) / dt * simH; // field speed in cells per second
+                float vy = (bottom - before) * VIEW_H / dt * simH; // field speed in cells per second
                 float left = field.left / width;
                 float right = field.right / width;
                 puffDebt += PUFFS_PER_SECOND * dt;
                 for (; puffDebt >= 1; puffDebt--) {
                     float x = left + (right - left) * random.nextFloat();
-                    float y = bottom + (before - bottom) * random.nextFloat();
+                    float y = (bottom + (before - bottom) * random.nextFloat()) * VIEW_H;
                     int c = random.nextInt(colors.length / 3) * 3;
-                    float size = PUFF_SIZE * (0.6f + 0.8f * random.nextFloat());
+                    float size = PUFF_SIZE * (0.6f + 0.8f * random.nextFloat()) * VIEW_H;
                     float amount = EMIT * (0.5f + random.nextFloat());
                     splat(dye, x, y, size, colors[c] * amount, colors[c + 1] * amount, colors[c + 2] * amount, amount);
                     float side = (random.nextFloat() - 0.5f) * 2 * TURBULENCE * 120;
@@ -465,6 +471,7 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
                 GLES30.glUniform1f(p.u("dt"), dt);
                 GLES30.glUniform1f(p.u("fade"), fade);
                 GLES30.glUniform1f(p.u("edge"), edge);
+                GLES30.glUniform1f(p.u("edgeStart"), EDGE_START);
             });
             f.swap();
         }
@@ -480,6 +487,7 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
                 run("display", 0, width, height, p -> {
                     texture(p, "dye", dye.read[0]);
                     GLES30.glUniform2f(p.u("dyeTexel"), 1f / dyeW, 1f / dyeH);
+                    GLES30.glUniform1f(p.u("viewH"), VIEW_H);
                     GLES30.glUniform1f(p.u("density"), DENSITY);
                     GLES30.glUniform1f(p.u("light"), LIGHT);
                     GLES30.glUniform1f(p.u("fade"), fade);
