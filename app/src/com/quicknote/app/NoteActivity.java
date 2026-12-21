@@ -337,6 +337,19 @@ public final class NoteActivity extends Activity
         status.postDelayed(showInfo, MESSAGE_MS);
     }
 
+    /** The note's tag colors as r, g, b from 0 to 1, for the smoke. */
+    private float[] smokeColors() {
+        if (tags.isEmpty()) return SmokeView.NO_TAGS;
+        float[] rgb = new float[tags.size() * 3];
+        for (int i = 0; i < tags.size(); i++) {
+            int c = tags().colorOf(tags.get(i));
+            rgb[i * 3] = Color.red(c) / 255f;
+            rgb[i * 3 + 1] = Color.green(c) / 255f;
+            rgb[i * 3 + 2] = Color.blue(c) / 255f;
+        }
+        return rgb;
+    }
+
     /** Stores the note and sends it off the top. If storing fails, it stays on screen. */
     private void send() {
         if (note.uri == null && input.getText().toString().trim().isEmpty()) {
@@ -345,6 +358,7 @@ public final class NoteActivity extends Activity
         }
         afterSaving(() -> {
             showInfo();
+            root.smoke(smokeColors());
             root.pushTextField(OverlayLayout.Push.UP);
             setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
         });
@@ -556,6 +570,7 @@ public final class NoteActivity extends Activity
         volumeButtons.cancel();
         save();
         pushToVault();
+        root.releaseSmoke();
     }
 
     @Override

@@ -7,6 +7,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Insets;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.view.View;
 import android.view.ViewGroup;
@@ -33,6 +34,9 @@ final class OverlayLayout extends ViewGroup {
     private boolean keyboardMoving;
     private boolean keyboardSeen;
     private ValueAnimator push;
+    private static final long PUSH_MS = 240;
+    /** Made on the first send, so launching does not pay for it. */
+    private SmokeView smoke;
 
     OverlayLayout(Context context, View textField, View gestureField, View ring,
             Runnable onKeyboardHidden) {
@@ -102,7 +106,7 @@ final class OverlayLayout extends ViewGroup {
         textField.setTranslationX(-dx);
         textField.setTranslationY(-dy);
         push = ValueAnimator.ofFloat(0, 1);
-        push.setDuration(240);
+        push.setDuration(PUSH_MS);
         push.setInterpolator(new DecelerateInterpolator(1.5f));
         push.addUpdateListener(a -> {
             float done = (float) a.getAnimatedValue();
@@ -123,6 +127,27 @@ final class OverlayLayout extends ViewGroup {
             }
         });
         push.start();
+    }
+
+    /**
+     * Colored smoke behind the text field as it flies off the top. Call it just before
+     * pushTextField(Push.UP). colors holds r, g, b (0 to 1) for each tag.
+     */
+    void smoke(float[] colors) {
+        if (smoke == null) {
+            smoke = new SmokeView(getContext());
+            addView(smoke);
+        }
+        RectF rect = new RectF(textField.getLeft(), textField.getTop(), textField.getRight(), textField.getBottom());
+        smoke.play(rect, -(textField.getTop() + textField.getHeight()), PUSH_MS, colors);
+    }
+
+    /** Frees the smoke's GPU memory; it is made again on the next send. */
+    void releaseSmoke() {
+        if (smoke == null) return;
+        removeView(smoke);
+        smoke.shutdown();
+        smoke = null;
     }
 
     private static boolean isKeyboard(WindowInsetsAnimation animation) {
@@ -178,6 +203,7 @@ final class OverlayLayout extends ViewGroup {
         int ringLeft = (r - l - dp(150)) / 2;
         int ringTop = (height - keyboard - dp(150)) / 2;
         place(ring, ringLeft, ringTop, ringLeft + dp(150), ringTop + dp(150));
+        if (smoke != null) place(smoke, 0, 0, r - l, height);
     }
 
     private static void place(View v, int l, int t, int r, int b) {
