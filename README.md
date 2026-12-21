@@ -6,6 +6,8 @@ An Android note box built to open as fast as possible. It floats over the dimmed
 - **Gesture field** (below): where you draw gestures. Up sends the note; down then up opens settings, where actions are assigned to gestures, volume up (short and long press) and volume down (short press). Volume up with nothing assigned still changes the volume.
 - **Importance** (1 to 10, default 1): the one fixed gesture. Swipe up, then down, and keep sliding: down raises it, up lowers it, until you lift the finger.
 - **Tags**: letters, digits and `-`, each with a color. Swipe left, then right, and keep sliding to step through tags, most recently used first; lift to add or remove the one in the middle. How far to slide per tag is set in settings (sensitivity 1 to 5). The "Find tag" action searches by name, and "Create tag" makes a new one. Tag colors are set in settings. Tags go into the note's front matter, where Obsidian reads them.
+- **Share into QuickNote**: share text or a link from any app and pick QuickNote: it opens a new note with it.
+- **Lock screen tile**: add the "New note" tile to Quick Settings. On a locked phone it opens a write-only note screen over the lock screen; the random note, previous note and settings ask for an unlock first, and the screen closes as soon as it is hidden.
 - **Smoke**: a sent note leaves colored smoke in its tags' colors (grey-white without tags), simulated on the GPU. Tune it in `prototype/smoke.html` (open it in a browser) and copy the shaders and values into `SmokeShaders.java` and `SmokeView.java`.
 - **Random note**: shows a stored note, picked with importance as its weight.
 - **Previous note**: goes back to the note shown before this one, repeatedly, like a browser's back button. It also works after a relaunch.

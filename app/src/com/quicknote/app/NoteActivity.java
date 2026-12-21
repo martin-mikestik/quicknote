@@ -1,6 +1,7 @@
 package com.quicknote.app;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.graphics.Color;
@@ -38,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  * The note is editable only while the keyboard is up. Hiding the keyboard makes it read-only,
  * and only the refocus action (or a new launch) makes it editable again.
  */
-public final class NoteActivity extends Activity 
+public class NoteActivity extends Activity 
         implements GesturePad.Listener, VolumeButtons.Listener {
     /** Shows this stored note instead of a new one. */
     static final String EXTRA_NOTE_ID = "note_id";
@@ -103,7 +104,7 @@ public final class NoteActivity extends Activity
         buildUi();
         setContentView(root);
         setEditing(editOnResume);
-        if (state == null) showRequestedNote(getIntent());
+        if (state == null && !showRequestedNote(getIntent())) takeShared(getIntent());
     }
 
     private void buildUi() {
@@ -239,10 +240,12 @@ public final class NoteActivity extends Activity
                 input.setSelection(input.length());
                 break;
             case RANDOM:
-                showStored(current -> store.random(current), "No other notes yet", OverlayLayout.Push.RIGHT);
+                whenUnlocked(() -> showStored(current -> store.random(current), "No other notes yet",
+                        OverlayLayout.Push.RIGHT));
                 break;
             case PREVIOUS:
-                showStored(current -> store.previous(current), "No previous note", OverlayLayout.Push.LEFT);
+                whenUnlocked(() -> showStored(current -> store.previous(current), "No previous note",
+                        OverlayLayout.Push.LEFT));
                 break;
             case FIND_TAG:
                 TagDialogs.find(this, tags(), this::hasTag, this::toggleTag);
@@ -256,7 +259,9 @@ public final class NoteActivity extends Activity
                 close();
                 break;
             case SETTINGS:
-                startActivity(new Intent(this, SettingsActivity.class));
+                // A new task, so settings outlive the lock screen window, which closes when hidden.
+                whenUnlocked(() -> startActivity(new Intent(this, SettingsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
                 break;
             default:
                 flash(trigger.symbol + "  " + trigger.label + ": not assigned");
@@ -451,6 +456,62 @@ public final class NoteActivity extends Activity
         });
     }
 
+    /** True while the phone asks for an unlock on this window's behalf. */
+    protected boolean unlocking;
+
+    /**
+     * Runs the action now, or after an unlock if this window is over the lock screen:
+     * stored notes and settings stay private until the phone is unlocked.
+     */
+    private void whenUnlocked(Runnable action) {
+        KeyguardManager keyguard = getSystemService(KeyguardManager.class);
+        if (keyguard == null || !keyguard.isKeyguardLocked()) {
+            action.run();
+            return;
+        }
+        unlocking = true;
+        keyguard.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+            @Override
+            public void onDismissSucceeded() {
+                unlocking = false;
+                if (!isFinishing()) action.run();
+            }
+
+            @Override
+            public void onDismissCancelled() {
+                unlocking = false;
+                onUnlockAbandoned();
+            }
+
+            @Override
+            public void onDismissError() {
+                unlocking = false;
+                onUnlockAbandoned();
+            }
+        });
+    }
+
+    /** The unlock asked for by whenUnlocked did not happen. */
+    protected void onUnlockAbandoned() { }
+
+    /** Text shared from another app becomes the new note's text. */
+    private void takeShared(Intent intent) {
+        if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
+        CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        String text = shared == null ? "" : shared.toString().trim();
+        String subject = intent.getStringExtra(Intent.EXTRA_SUBJECT);
+        subject = subject == null ? "" : subject.trim();
+        StringBuilder note = new StringBuilder();
+        // Browsers send the page title as the subject and the link as the text.
+        if (!subject.isEmpty() && !text.contains(subject)) note.append(subject);
+        if (!text.isEmpty()) note.append(note.length() > 0 ? "\n" : "").append(text);
+        if (note.length() == 0) return;
+        note.append('\n'); // ready to add a thought below it
+        input.setText(note);
+        input.setSelection(input.length());
+        changed();
+    }
+
     /** Handles a note picked in the history screen. Returns false if none was. */
     private boolean showRequestedNote(Intent intent) {
         long id = intent.getLongExtra(EXTRA_NOTE_ID, -1);
@@ -559,6 +620,7 @@ public final class NoteActivity extends Activity
         beginTiming("hot", SystemClock.uptimeMillis());
         save();
         setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
+        takeShared(intent);
         editOnResume = true;
         measureNextFrame();
     }
