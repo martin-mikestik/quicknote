@@ -48,6 +48,7 @@ public final class SettingsActivity extends Activity {
         list.addView(fontRow("Notes", Fonts.Use.NOTES));
         list.addView(section("Gestures"));
         list.addView(row("↑↓", "Up, then down", text("Importance (fixed)", 14, 0xFF8A8A8A)));
+        list.addView(row("←→", "Left, then right", text("Pick a tag (fixed)", 14, 0xFF8A8A8A)));
         for (Trigger t : Trigger.values()) if (!t.isButton()) list.addView(row(t));
         list.addView(section("Volume buttons"));
         for (Trigger t : Trigger.values()) if (t.isButton()) list.addView(row(t));
@@ -57,6 +58,9 @@ public final class SettingsActivity extends Activity {
         secondsRow.setOnClickListener(v -> chooseNumber("Seconds to hold",
                 NoteStore.MAX_DELETE_SECONDS, seconds, store::setDeleteSeconds));
         list.addView(secondsRow);
+
+        list.addView(section("Tags (tap one to change its color)"));
+        addTagRows(list);
 
         list.addView(section("Obsidian"));
         vaultName = text("", 14, 0xFFFFC94D);
@@ -301,23 +305,30 @@ public final class SettingsActivity extends Activity {
 
     /** Shows a dialog in the interface font. */
     private void show(AlertDialog.Builder builder) {
-        AlertDialog dialog = builder.show();
-        Typeface face = Fonts.get(this, Fonts.Use.INTERFACE);
-        setFont(dialog.getWindow().getDecorView(), face);
-        ListView items = dialog.getListView();
-        if (items == null) return;
-        // The list creates its rows later.
-        items.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
-            @Override public void onChildViewAdded(View parent, View child) { setFont(child, face); }
-            @Override public void onChildViewRemoved(View parent, View child) { }
-        });
+        Fonts.style(this, builder.show());
     }
 
-    private static void setFont(View view, Typeface face) {
-        if (view instanceof TextView) ((TextView) view).setTypeface(face);
-        if (!(view instanceof ViewGroup)) return;
-        ViewGroup group = (ViewGroup) view;
-        for (int i = 0; i < group.getChildCount(); i++) setFont(group.getChildAt(i), face);
+    // Tags
+
+    private void addTagRows(LinearLayout list) {
+        Tags tags = new Tags(this);
+        for (Tags.Tag tag : tags.all()) {
+            TextView chip = text("", 16, 0xFFFFFFFF);
+            chip.setText(tags.label(tag.name));
+            TextView swatch = text("●", 18, Tags.color(tag.hue));
+            LinearLayout row = new LinearLayout(this);
+            row.setPadding(0, dp(14), 0, dp(14));
+            row.addView(chip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.addView(swatch);
+            row.setOnClickListener(v -> TagDialogs.editHue(this, tags, tags.find(tag.name), () -> {
+                chip.setText(tags.label(tag.name));
+                swatch.setTextColor(tags.colorOf(tag.name));
+            }));
+            list.addView(row);
+        }
+        LinearLayout create = row("", "Create tag", text("+", 18, 0xFFFFC94D));
+        create.setOnClickListener(v -> TagDialogs.create(this, tags, "", tag -> recreate()));
+        list.addView(create);
     }
 
     private TextView section(String title) {

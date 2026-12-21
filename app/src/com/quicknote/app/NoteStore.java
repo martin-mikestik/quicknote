@@ -88,12 +88,12 @@ final class NoteStore {
         return MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
     }
 
-    void save(Note note, int importance, String text) throws IOException {
+    void save(Note note, int importance, List<String> tags, String text) throws IOException {
         if (text.trim().isEmpty()) { // nothing written, or everything erased again
             delete(note);
             return;
         }
-        String content = new NoteFile(importance, note.otherFields, text).format();
+        String content = new NoteFile(importance, tags, note.otherFields, text).format();
         Uri before = note.uri;
         if (note.uri == null) note.uri = create(note);
         try {

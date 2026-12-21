@@ -2,7 +2,12 @@ package com.quicknote.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.app.AlertDialog;
 import android.graphics.Typeface;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ListView;
+import android.widget.TextView;
 import android.util.Log;
 
 import java.util.EnumMap;
@@ -45,6 +50,26 @@ final class Fonts {
 
     static Typeface get(Context context, Use use) {
         return load(context, chosen(context, use));
+    }
+
+    /** Puts a shown dialog in the interface font. */
+    static void style(Context context, AlertDialog dialog) {
+        Typeface face = get(context, Use.INTERFACE);
+        setFont(dialog.getWindow().getDecorView(), face);
+        ListView items = dialog.getListView();
+        if (items == null) return;
+        // The list creates its rows later.
+        items.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override public void onChildViewAdded(View parent, View child) { setFont(child, face); }
+            @Override public void onChildViewRemoved(View parent, View child) { }
+        });
+    }
+
+    private static void setFont(View view, Typeface face) {
+        if (view instanceof TextView) ((TextView) view).setTypeface(face);
+        if (!(view instanceof ViewGroup)) return;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) setFont(group.getChildAt(i), face);
     }
 
     static Typeface load(Context context, AppFont font) {

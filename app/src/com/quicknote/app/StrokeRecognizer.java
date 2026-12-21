@@ -33,6 +33,9 @@ final class StrokeRecognizer {
     private float startY;
     private float topX;
     private float topY;
+    private float startX;
+    private float leftX;
+    private float leftY;
     private float nowX;
     private float nowY;
 
@@ -44,7 +47,8 @@ final class StrokeRecognizer {
 
     void start(float x, float y) {
         runs.clear();
-        lastX = topX = nowX = x;
+        lastX = topX = nowX = startX = leftX = x;
+        leftY = y;
         lastY = topY = nowY = startY = y;
     }
 
@@ -54,6 +58,10 @@ final class StrokeRecognizer {
         if (y < topY) {
             topX = x;
             topY = y;
+        }
+        if (x < leftX) {
+            leftX = x;
+            leftY = y;
         }
         float dx = x - lastX;
         float dy = y - lastY;
@@ -71,6 +79,14 @@ final class StrokeRecognizer {
         if (down < turn || startY - topY < minRun || Math.abs(nowX - topX) > down) return false;
         String strokes = finish();
         return strokes.equals("U") || strokes.equals("UD");
+    }
+
+    /** True as soon as a path that has only gone left clearly turns right. */
+    boolean isLeftThenRight() {
+        float right = nowX - leftX;
+        if (right < turn || startX - leftX < minRun || Math.abs(nowY - leftY) > right) return false;
+        String strokes = finish();
+        return strokes.equals("L") || strokes.equals("LR");
     }
 
     String finish() {

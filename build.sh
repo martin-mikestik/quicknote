@@ -20,7 +20,7 @@ if [ ! -f "$KEY" ]; then
 fi
 
 mkdir build/test
-javac --release 11 -d build/test app/src/com/quicknote/app/{Action,Trigger,History,StrokeRecognizer,ImportanceDrag,NoteFile,WeightedPicker}.java $(find test -name '*.java')
+javac --release 11 -d build/test app/src/com/quicknote/app/{Action,Trigger,History,StrokeRecognizer,StepDrag,ImportanceDrag,TagSearch,NoteFile,WeightedPicker}.java $(find test -name '*.java')
 java -cp build/test com.quicknote.app.StrokeRecognizerTest
 java -cp build/test com.quicknote.app.LogicTest
 

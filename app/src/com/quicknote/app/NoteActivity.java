@@ -26,6 +26,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -51,6 +53,9 @@ public final class NoteActivity extends Activity
     private NoteStore store;
     private Note note;
     private int importance = ImportanceDrag.MIN;
+    private ArrayList<String> tags = new ArrayList<>();
+    private Tags tagRegistry; // made when first needed
+    private long ignoreKeyboardUntil;
     private boolean dirty;
     private boolean editing;
     private boolean editOnResume;
@@ -62,7 +67,7 @@ public final class NoteActivity extends Activity
     private HoldRing ring;
     private GesturePad gestureField;
     private final Runnable autosave = this::save;
-    private final Runnable showImportance = this::showImportance;
+    private final Runnable showInfo = this::showInfo;
 
     private String startKind;
     private long startedAt;
@@ -87,6 +92,8 @@ public final class NoteActivity extends Activity
             note = new Note(state.getLong("created"), state.getString("name"),
                     state.getString("otherFields", ""), uri == null ? null : Uri.parse(uri));
             importance = state.getInt("importance");
+            ArrayList<String> saved = state.getStringArrayList("tags");
+            if (saved != null) tags = saved;
         } else {
             note = Note.fresh();
             editOnResume = true;
@@ -133,10 +140,12 @@ public final class NoteActivity extends Activity
 
         status = new TextView(this);
         status.setTextSize(13);
+        status.setSingleLine();
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
         status.setTextColor(0xFFB0B0B0);
         status.setPadding(0, dp(8), 0, 0);
         textField.addView(status);
-        showImportance();
+        showInfo();
 
         ring = new HoldRing(this);
         gestureField = new GesturePad(this, this);
@@ -178,12 +187,14 @@ public final class NoteActivity extends Activity
     private void onKeyboardHidden() {
         // Without window focus it was not the user who hid it, such as when the notification
         // shade opens. It comes back along with the focus.
-        if (hasWindowFocus()) setEditing(false);
+        if (hasWindowFocus() && SystemClock.uptimeMillis() > ignoreKeyboardUntil) setEditing(false);
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        // Back from a dialog that had its own keyboard: that one closing is not the user's doing.
+        if (hasFocus) ignoreKeyboardUntil = SystemClock.uptimeMillis() + 600;
         if (hasFocus && editing) showKeyboard();
         if (!hasFocus) volumeButtons.cancel(); // the release may go to another window
     }
@@ -233,6 +244,14 @@ public final class NoteActivity extends Activity
             case PREVIOUS:
                 showStored(current -> store.previous(current), "No previous note", OverlayLayout.Push.LEFT);
                 break;
+            case FIND_TAG:
+                TagDialogs.find(this, tags(), this::hasTag, this::toggleTag);
+                break;
+            case CREATE_TAG:
+                TagDialogs.create(this, tags(), "", tag -> {
+                    if (!hasTag(tag.name)) toggleTag(tag.name);
+                });
+                break;
             case CLOSE:
                 close();
                 break;
@@ -252,20 +271,65 @@ public final class NoteActivity extends Activity
     @Override
     public void onImportance(int value) {
         importance = value;
-        showImportance();
+        showInfo();
         changed();
     }
 
-    private void showImportance() {
-        status.removeCallbacks(showImportance);
-        status.setText("Importance " + importance);
+    // Tags
+
+    private Tags tags() {
+        if (tagRegistry == null) tagRegistry = new Tags(this);
+        return tagRegistry;
+    }
+
+    @Override
+    public List<String> tagChoices() {
+        return tags().names();
+    }
+
+    @Override
+    public boolean hasTag(String name) {
+        for (String t : tags) if (TagSearch.key(t).equals(TagSearch.key(name))) return true;
+        return false;
+    }
+
+    @Override
+    public int tagColor(String name) {
+        return tags().colorOf(name);
+    }
+
+    @Override
+    public void onTagChosen(String name) {
+        toggleTag(name);
+    }
+
+    private void toggleTag(String name) {
+        if (hasTag(name)) {
+            tags.removeIf(t -> TagSearch.key(t).equals(TagSearch.key(name)));
+        } else {
+            tags.add(name);
+            tags().touch(name);
+        }
+        showInfo();
+        changed();
+    }
+
+    /** Importance and tags, under the text. */
+    private void showInfo() {
+        status.removeCallbacks(showInfo);
+        if (tags.isEmpty()) {
+            status.setText("Importance " + importance); // no need to read the tags at launch
+        } else {
+            status.setText(new android.text.SpannableStringBuilder("Importance " + importance + "   ")
+                    .append(tags().labels(tags)));
+        }
     }
 
     /** Shows a message in place of the importance for a moment. */
     private void flash(String message) {
-        status.removeCallbacks(showImportance);
+        status.removeCallbacks(showInfo);
         status.setText(message);
-        status.postDelayed(showImportance, MESSAGE_MS);
+        status.postDelayed(showInfo, MESSAGE_MS);
     }
 
     /** Stores the note and sends it off the top. If storing fails, it stays on screen. */
@@ -275,9 +339,9 @@ public final class NoteActivity extends Activity
             return;
         }
         afterSaving(() -> {
-            showImportance();
+            showInfo();
             root.pushTextField(OverlayLayout.Push.UP);
-            setNote(Note.fresh(), ImportanceDrag.MIN, "");
+            setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
         });
     }
 
@@ -316,9 +380,9 @@ public final class NoteActivity extends Activity
             runOnUiThread(() -> {
                 if (note != target) return;
                 if (done) {
-                    showImportance();
+                    showInfo();
                     root.pushTextField(OverlayLayout.Push.DOWN);
-                    setNote(Note.fresh(), ImportanceDrag.MIN, "");
+                    setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
                 } else {
                     changed(); // keep whatever was not saved yet
                 }
@@ -357,10 +421,10 @@ public final class NoteActivity extends Activity
                     }
                     WindowInsetsController insets = root.getWindowInsetsController();
                     if (insets != null) insets.hide(WindowInsets.Type.ime());
-                    showImportance();
+                    showInfo();
                     root.pushTextField(direction);
                     setEditing(false);
-                    setNote(result.note, result.file.importance, result.file.body);
+                    setNote(result.note, result.file.importance, result.file.tags, result.file.body);
                     input.scrollTo(0, 0);
                     IO.execute(() -> store.shown(result));
                 });
@@ -380,12 +444,13 @@ public final class NoteActivity extends Activity
         return true;
     }
 
-    private void setNote(Note newNote, int newImportance, String text) {
+    private void setNote(Note newNote, int newImportance, List<String> newTags, String text) {
         volumeButtons.cancelDelete(); // it was meant for the old note
         note = newNote;
         importance = newImportance;
+        tags = new ArrayList<>(newTags);
         input.setText(text);
-        showImportance();
+        showInfo();
         input.removeCallbacks(autosave);
         dirty = false;
     }
@@ -415,10 +480,11 @@ public final class NoteActivity extends Activity
         dirty = false;
         String text = input.getText().toString();
         int savedImportance = importance;
+        List<String> savedTags = new ArrayList<>(tags);
         Note target = note;
         IO.execute(() -> {
             try {
-                store.save(target, savedImportance, text);
+                store.save(target, savedImportance, savedTags, text);
                 target.saveFailed = false;
             } catch (Exception e) {
                 Log.e(TAG, "Save failed", e);
@@ -473,7 +539,7 @@ public final class NoteActivity extends Activity
         if (showRequestedNote(intent)) return;
         beginTiming("hot", SystemClock.uptimeMillis());
         save();
-        setNote(Note.fresh(), ImportanceDrag.MIN, "");
+        setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
         editOnResume = true;
         measureNextFrame();
     }
@@ -505,6 +571,7 @@ public final class NoteActivity extends Activity
         out.putString("name", note.name);
         out.putString("otherFields", note.otherFields);
         out.putInt("importance", importance);
+        out.putStringArrayList("tags", tags);
         if (note.uri != null) out.putString("uri", note.uri.toString());
     }
 

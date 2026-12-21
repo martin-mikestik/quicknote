@@ -11,6 +11,7 @@ public final class StrokeRecognizerTest {
         Random random = new Random(seed);
         StrokeRecognizer r = new StrokeRecognizer(density);
         boolean turned = false;
+        boolean tagged = false;
         r.start(p[0] * density, p[1] * density);
         for (int i = 2; i < p.length; i += 2) {
             float dx = p[i] - p[i - 2], dy = p[i + 1] - p[i - 1];
@@ -20,9 +21,10 @@ public final class StrokeRecognizerTest {
                 float y = p[i - 1] + dy * k / n + (float) random.nextGaussian() * jitter;
                 r.move(x * density, y * density);
                 turned |= r.isUpThenDown();
+                tagged |= r.isLeftThenRight();
             }
         }
-        return (turned ? "turned " : "") + r.finish();
+        return (turned ? "turned " : "") + (tagged ? "tagged " : "") + r.finish();
     }
 
     private static void check(String expected, float... points) {
@@ -59,6 +61,9 @@ public final class StrokeRecognizerTest {
         check("turned UD", 150, 200, 150, 90, 170, 90, 170, 200);  // wide turn at the top
         check("turned UD", 150, 200, 150, 140, 155, 200);   // short strokes
         check("turned U", 150, 200, 150, 90, 152, 115);     // fires before the finger lifts
+        check("tagged LR", 250, 150, 140, 150, 140, 160, 250, 160);  // wide turn
+        check("tagged LR", 250, 150, 190, 150, 195, 150, 260, 140);  // short strokes
+        check("RL", 150, 150, 260, 150, 150, 150);                     // the other way round
         check("", 150, 200, 150, 185);                      // too short to count
         if (failures > 0) throw new AssertionError(failures + " failed");
         System.out.println("StrokeRecognizerTest: all passed");

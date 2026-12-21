@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Insets;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.view.View;
@@ -23,8 +24,10 @@ public final class HistoryActivity extends Activity {
         final long id;
         final String title;
         final String details;
+        final List<String> tags;
 
-        Row(long id, String title, String details) {
+        Row(long id, String title, String details, List<String> tags) {
+            this.tags = tags;
             this.id = id;
             this.title = title;
             this.details = details;
@@ -33,6 +36,7 @@ public final class HistoryActivity extends Activity {
 
     private final List<Row> rows = new ArrayList<>();
     private TextView heading;
+    private Tags tags;
 
     private final BaseAdapter adapter = new BaseAdapter() {
         @Override public int getCount() { return rows.size(); }
@@ -54,7 +58,9 @@ public final class HistoryActivity extends Activity {
                 view.addView(text(13, 0xFF8A8A8A));
             }
             ((TextView) view.getChildAt(0)).setText(rows.get(i).title);
-            ((TextView) view.getChildAt(1)).setText(rows.get(i).details);
+            Row row = rows.get(i);
+            ((TextView) view.getChildAt(1)).setText(row.tags.isEmpty() ? row.details
+                    : new SpannableStringBuilder(row.details).append("  ").append(tags.labels(row.tags)));
             return view;
         }
     };
@@ -62,6 +68,7 @@ public final class HistoryActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        tags = new Tags(this);
         heading = text(28, 0xFFFFFFFF);
         heading.setText("History");
         heading.setPadding(dp(24), dp(16), dp(24), dp(12));
@@ -100,7 +107,8 @@ public final class HistoryActivity extends Activity {
             String title = stored.file.body.trim().split("\n", 2)[0];
             CharSequence when = DateUtils.formatDateTime(this, v.time, DateUtils.FORMAT_SHOW_DATE
                     | DateUtils.FORMAT_SHOW_TIME | DateUtils.FORMAT_ABBREV_MONTH);
-            loaded.add(new Row(v.id, title, when + " · importance " + stored.file.importance));
+            loaded.add(new Row(v.id, title, when + " · importance " + stored.file.importance,
+                    stored.file.tags));
         }
         runOnUiThread(() -> {
             rows.addAll(loaded);

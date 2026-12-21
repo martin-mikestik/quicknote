@@ -2,8 +2,9 @@ package com.quicknote.app;
 
 /**
  * Everything an action can be assigned to: drawn gestures and volume button presses.
- * Two are missing on purpose because they are hard-wired: "up, then down" sets importance
- * (see GesturePad), and holding volume down deletes the note (see VolumeButtons).
+ * Some are missing on purpose because they are hard-wired: "up, then down" sets importance and
+ * "left, then right" picks a tag (see GesturePad), and holding volume down deletes the note
+ * (see VolumeButtons).
  * Names are stored in settings, so do not rename them.
  */
 enum Trigger {
@@ -12,7 +13,6 @@ enum Trigger {
     LEFT("L", "←", "Left", Action.NONE),
     RIGHT("R", "→", "Right", Action.NONE),
     DOWN_UP("DU", "↓↑", "Down, then up", Action.SETTINGS),
-    LEFT_RIGHT("LR", "←→", "Left, then right", Action.NONE),
     RIGHT_LEFT("RL", "→←", "Right, then left", Action.NONE),
     UP_LEFT("UL", "↑←", "Up, then left", Action.NONE),
     UP_RIGHT("UR", "↑→", "Up, then right", Action.NONE),

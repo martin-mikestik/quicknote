@@ -7,6 +7,8 @@ enum Action {
     REFOCUS("Focus text field"),
     RANDOM("Show random note"),
     PREVIOUS("Previous note"),
+    FIND_TAG("Find tag"),
+    CREATE_TAG("Create tag"),
     CLOSE("Close app"),
     SETTINGS("Open settings");
 

@@ -2,6 +2,7 @@ package com.quicknote.app;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Random;
 
 public final class LogicTest {
@@ -28,11 +29,12 @@ public final class LogicTest {
         eq(9, d.move(881));
         eq(1, d.move(-900));
 
-        NoteFile f = NoteFile.parse(new NoteFile(7, "tags: a\n", "hi\n---\nthere\n").format());
+        NoteFile f = NoteFile.parse(new NoteFile(7, Arrays.asList("work", "a-1"), "aliases: x\n", "hi\n---\nthere\n").format());
         eq(7, f.importance);
-        eq("tags: a\n", f.otherFields);
+        eq("aliases: x\n", f.otherFields);
+        eq("[work, a-1]", f.tags.toString());
         eq("hi\n---\nthere\n", f.body);
-        eq("\nx", NoteFile.parse(new NoteFile(1, "", "\nx").format()).body);
+        eq("\nx", NoteFile.parse(new NoteFile(1, new ArrayList<>(), "", "\nx").format()).body);
         eq("plain", NoteFile.parse("plain").body);                    // v0.1 notes
         eq("---\nlist\n---\nx", NoteFile.parse("---\nlist\n---\nx").body);
         eq("---\n---\nx", NoteFile.parse("---\n---\nx").body);
@@ -73,6 +75,28 @@ public final class LogicTest {
         copy.setLimit(1);
         eq("19", ids(copy));
         eq("", History.parse("", 5).format());
+        eq("[a, b, c]", NoteFile.parse("---\nimportance: 2\ntags: [a, \"#b\", c]\n---\nx").tags.toString());
+        eq("[a, b]", NoteFile.parse("---\nimportance: 2\ntags:\n- a\n  - '#b'\nother: 1\n---\nx").tags.toString());
+        eq("other: 1\n", NoteFile.parse("---\nimportance: 2\ntags:\n- a\nother: 1\n---\nx").otherFields);
+        eq(false, new NoteFile(1, new ArrayList<>(), "", "x").format().contains("tags"));
+        NoteFile tagged = NoteFile.parse(new NoteFile(3, Arrays.asList("a"), "", "x").format());
+        eq("[a]", tagged.tags.toString());
+        eq("x", tagged.body);
+
+        eq(true, TagSearch.isValid("Work-2"));
+        for (String bad : new String[] {"", "a b", "č", "a_b", "#a", "a.b"}) eq(false, TagSearch.isValid(bad));
+        eq(false, TagSearch.isValid("a".repeat(41)));
+        List<String> names = Arrays.asList("work", "homework", "Wishlist", "idea", "w-o-r-k");
+        eq("[work, homework, w-o-r-k]", TagSearch.rank("wor", names).toString());
+        eq("[Wishlist]", TagSearch.rank("WI", names).toString());
+        eq(names.toString(), TagSearch.rank("", names).toString());
+
+        StepDrag across = new StepDrag(1, 0, 3, 26);
+        across.start(0, 100);
+        eq(0, across.move(120));
+        eq(2, across.move(155));
+        eq(3, across.move(400));
+        eq(2, across.move(374));
         System.out.println("LogicTest: all passed");
     }
 }
