@@ -5,11 +5,11 @@ An Android note box built to open as fast as possible. It floats over the dimmed
 - **Text field** (top): where you write. Every launch starts a new note, saved as you type. It is read-only whenever the keyboard is hidden; tapping it does not bring the keyboard back, the "Focus text field" action does.
 - **Gesture field** (below): where you draw gestures. Up sends the note; down then up opens settings, where actions are assigned to gestures, volume up (short and long press) and volume down (short press). Volume up with nothing assigned still changes the volume.
 - **Importance** (1 to 10, default 1): the one fixed gesture. Swipe up, then down, and keep sliding: down raises it, up lowers it, until you lift the finger.
-- **Tags**: letters, digits and `-`, each with a color. Swipe left, then right, and keep sliding to step through tags, most recently used first; lift to add or remove the one in the middle. The "Find tag" action searches by name, and "Create tag" makes a new one. Tag colors are set in settings. Tags go into the note's front matter, where Obsidian reads them.
+- **Tags**: letters, digits and `-`, each with a color. Swipe left, then right, and keep sliding to step through tags, most recently used first; lift to add or remove the one in the middle. How far to slide per tag is set in settings (sensitivity 1 to 5). The "Find tag" action searches by name, and "Create tag" makes a new one. Tag colors are set in settings. Tags go into the note's front matter, where Obsidian reads them.
 - **Random note**: shows a stored note, picked with importance as its weight.
 - **Previous note**: goes back to the note shown before this one, repeatedly, like a browser's back button. It also works after a relaunch.
 - **History** (in settings): the latest notes shown, 50 by default. Tap one to show it.
-- **Delete**: hold volume down until the ring fills, 3 seconds by default. Let go to cancel.
+- **Delete**: hold volume down until the ring fills, 3 seconds by default and settable to a tenth of a second. Let go to cancel.
 - **Obsidian** (in settings): pick a vault and a folder in it. Notes changed from then on are copied there when you leave them, named after their creation time. The copy goes one way. A copy edited in Obsidian is never overwritten or deleted; later changes go to a new file.
 - **Fonts** (in settings): one for the interface and one for notes, from ten bundled fonts or the phone's own. They come unmodified from Google Fonts under the SIL Open Font License; the licences are in `app/assets/fonts/licenses`.
 - Back hides the keyboard, then closes the app. Notes are kept even if not sent; erasing all the text of a note deletes it.

@@ -6,7 +6,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -36,11 +35,15 @@ final class GesturePad extends View {
         int tagColor(String name);
 
         void onTagChosen(String name);
+
+        /** How far the finger moves for each tag, in dp. */
+        float tagStepDp();
     }
 
     private final Listener listener;
     private final StrokeRecognizer recognizer;
     private final ImportanceDrag drag;
+    private final Haptics haptics;
     private StepDrag tagDrag;
     private List<String> tags = Collections.emptyList();
     private int tagIndex; // 0 is "none", then tags in order
@@ -66,6 +69,7 @@ final class GesturePad extends View {
         density = getResources().getDisplayMetrics().density;
         recognizer = new StrokeRecognizer(density);
         drag = new ImportanceDrag(density);
+        haptics = new Haptics(context);
         setContentDescription("Gesture field");
         border.setStyle(Paint.Style.STROKE);
         border.setStrokeWidth(density);
@@ -155,7 +159,7 @@ final class GesturePad extends View {
         if (adjusting) {
             int value = drag.move(y);
             if (value != listener.getImportance()) {
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                haptics.tick();
                 listener.onImportance(value);
             }
             return;
@@ -164,7 +168,7 @@ final class GesturePad extends View {
             int index = tagDrag.move(x);
             if (index != tagIndex) {
                 tagIndex = index;
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                haptics.tick();
             }
             return;
         }
@@ -174,14 +178,14 @@ final class GesturePad extends View {
         if (recognizer.isUpThenDown()) {
             adjusting = true;
             drag.start(listener.getImportance(), y);
-            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+            haptics.lock();
         } else if (recognizer.isLeftThenRight()) {
             tagging = true;
             tags = listener.tagChoices();
             tagIndex = 0;
-            tagDrag = new StepDrag(density, 0, tags.size(), 26);
+            tagDrag = new StepDrag(density, 0, tags.size(), listener.tagStepDp());
             tagDrag.start(0, x);
-            performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+            haptics.lock();
         }
     }
 

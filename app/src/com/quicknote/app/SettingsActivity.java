@@ -7,6 +7,7 @@ import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.method.DigitsKeyListener;
 import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
@@ -53,13 +54,16 @@ public final class SettingsActivity extends Activity {
         list.addView(section("Volume buttons"));
         for (Trigger t : Trigger.values()) if (t.isButton()) list.addView(row(t));
         list.addView(row("−", "Volume down, hold", text("Delete note (fixed)", 14, 0xFF8A8A8A)));
-        TextView seconds = text(Integer.toString(store.getDeleteSeconds()), 14, 0xFFFFC94D);
+        TextView seconds = text(tenths(store.getDeleteTenths()), 14, 0xFFFFC94D);
         LinearLayout secondsRow = row("", "Seconds to hold to delete", seconds);
-        secondsRow.setOnClickListener(v -> chooseNumber("Seconds to hold",
-                NoteStore.MAX_DELETE_SECONDS, seconds, store::setDeleteSeconds));
+        secondsRow.setOnClickListener(v -> chooseHold(store, seconds));
         list.addView(secondsRow);
 
         list.addView(section("Tags (tap one to change its color)"));
+        TextView sensitivity = text(sensitivityLabel(store.getTagSensitivity()), 14, 0xFFFFC94D);
+        LinearLayout sensitivityRow = row("", "Tag picker sensitivity", sensitivity);
+        sensitivityRow.setOnClickListener(v -> chooseSensitivity(store, sensitivity));
+        list.addView(sensitivityRow);
         addTagRows(list);
 
         list.addView(section("Obsidian"));
@@ -306,6 +310,59 @@ public final class SettingsActivity extends Activity {
     /** Shows a dialog in the interface font. */
     private void show(AlertDialog.Builder builder) {
         Fonts.style(this, builder.show());
+    }
+
+    private static String tenths(int value) {
+        return value / 10 + "." + value % 10;
+    }
+
+    /** Hold time for deleting, to a tenth of a second. */
+    private void chooseHold(NoteStore store, TextView view) {
+        EditText number = new EditText(this);
+        number.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        number.setKeyListener(DigitsKeyListener.getInstance("0123456789.,"));
+        number.setText(view.getText());
+        number.selectAll();
+        String range = tenths(NoteStore.MIN_DELETE_TENTHS) + " to " + tenths(NoteStore.MAX_DELETE_TENTHS);
+        show(new AlertDialog.Builder(this)
+                .setTitle("Seconds to hold (" + range + ")")
+                .setView(number)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    int value;
+                    try {
+                        value = (int) Math.round(
+                                Double.parseDouble(number.getText().toString().replace(',', '.')) * 10);
+                    } catch (NumberFormatException e) {
+                        value = 0;
+                    }
+                    if (value < NoteStore.MIN_DELETE_TENTHS || value > NoteStore.MAX_DELETE_TENTHS) {
+                        toast("Not changed: enter " + range);
+                        return;
+                    }
+                    view.setText(tenths(value));
+                    store.setDeleteTenths(value);
+                }));
+    }
+
+    private static String sensitivityLabel(int level) {
+        return level + " of " + NoteStore.TAG_SENSITIVITY_LEVELS;
+    }
+
+    private void chooseSensitivity(NoteStore store, TextView view) {
+        int levels = NoteStore.TAG_SENSITIVITY_LEVELS;
+        String[] labels = new String[levels];
+        for (int i = 0; i < levels; i++) {
+            labels[i] = (i + 1) + (i == 0 ? "  (long slide per tag)" : i == levels - 1 ? "  (short slide per tag)"
+                    : i == 2 ? "  (default)" : "");
+        }
+        show(new AlertDialog.Builder(this)
+                .setTitle("Tag picker sensitivity")
+                .setSingleChoiceItems(labels, store.getTagSensitivity() - 1, (dialog, which) -> {
+                    store.setTagSensitivity(which + 1);
+                    view.setText(sensitivityLabel(which + 1));
+                    dialog.dismiss();
+                }));
     }
 
     // Tags

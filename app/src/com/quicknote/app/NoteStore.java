@@ -37,8 +37,15 @@ final class NoteStore {
     static final int MAX_HISTORY_LIMIT = 1000;
     private static final String TAG = "QuickNote";
     private static final String FOLDER = "Documents/QuickNote/";
-    static final int MAX_DELETE_SECONDS = 30;
-    private static final String DELETE_SECONDS = "delete_seconds";
+    /** Hold times for deleting, in tenths of a second. Shorter would delete on a short press. */
+    static final int MIN_DELETE_TENTHS = 5;
+    static final int MAX_DELETE_TENTHS = 300;
+    private static final String DELETE_SECONDS = "delete_seconds"; // before tenths were possible
+    private static final String DELETE_TENTHS = "delete_tenths";
+    /** Finger travel per tag in the tag picker, in dp, for sensitivity 1 to 5. */
+    private static final float[] TAG_STEPS_DP = {40, 32, 26, 20, 15};
+    static final int TAG_SENSITIVITY_LEVELS = TAG_STEPS_DP.length;
+    private static final String TAG_SENSITIVITY = "tag_sensitivity";
     private static final String HISTORY_LIMIT = "history_limit";
     private static NoteStore instance;
 
@@ -203,13 +210,28 @@ final class NoteStore {
     }
 
     /** Any thread. */
-    int getDeleteSeconds() {
-        return prefs().getInt(DELETE_SECONDS, 3);
+    int getDeleteTenths() {
+        return prefs().getInt(DELETE_TENTHS, prefs().getInt(DELETE_SECONDS, 3) * 10);
     }
 
     /** Any thread. */
-    void setDeleteSeconds(int seconds) {
-        prefs().edit().putInt(DELETE_SECONDS, seconds).apply();
+    void setDeleteTenths(int tenths) {
+        prefs().edit().putInt(DELETE_TENTHS, tenths).apply();
+    }
+
+    /** 1 (least sensitive) to TAG_SENSITIVITY_LEVELS. Any thread. */
+    int getTagSensitivity() {
+        return Math.max(1, Math.min(TAG_SENSITIVITY_LEVELS, prefs().getInt(TAG_SENSITIVITY, 3)));
+    }
+
+    /** Any thread. */
+    void setTagSensitivity(int level) {
+        prefs().edit().putInt(TAG_SENSITIVITY, level).apply();
+    }
+
+    /** Any thread. */
+    float getTagStepDp() {
+        return TAG_STEPS_DP[getTagSensitivity() - 1];
     }
 
     void setHistoryLimit(int limit) {

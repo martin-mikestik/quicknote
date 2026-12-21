@@ -299,6 +299,11 @@ public final class NoteActivity extends Activity
     }
 
     @Override
+    public float tagStepDp() {
+        return store.getTagStepDp();
+    }
+
+    @Override
     public void onTagChosen(String name) {
         toggleTag(name);
     }
@@ -350,7 +355,7 @@ public final class NoteActivity extends Activity
     @Override
     public long onDeleteStarted() {
         if (note.uri == null && input.getText().toString().trim().isEmpty()) return 0;
-        long hold = store.getDeleteSeconds() * 1000L;
+        long hold = store.getDeleteTenths() * 100L;
         ring.start(hold);
         return hold;
     }

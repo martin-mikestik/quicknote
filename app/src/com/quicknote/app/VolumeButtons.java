@@ -1,6 +1,5 @@
 package com.quicknote.app;
 
-import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -26,6 +25,7 @@ final class VolumeButtons {
 
     private final View view;
     private final Listener listener;
+    private final Haptics haptics;
     private final Runnable longPress = this::onLongPress;
     private final Runnable delete = this::onDeleteHeld;
     private int heldKey;
@@ -37,6 +37,7 @@ final class VolumeButtons {
     VolumeButtons(View view, Listener listener) {
         this.view = view;
         this.listener = listener;
+        haptics = new Haptics(view.getContext());
     }
 
     /** Returns false for events to leave to the system. */
@@ -74,7 +75,7 @@ final class VolumeButtons {
 
     private void onLongPress() {
         longFired = true;
-        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        haptics.lock();
         Action action = listener.actionFor(Trigger.VOLUME_UP_LONG);
         // Leaving this screen with the button still held would make the next one change the volume.
         if (action == Action.CLOSE || action == Action.SETTINGS) onRelease = Trigger.VOLUME_UP_LONG;
@@ -88,6 +89,7 @@ final class VolumeButtons {
         long hold = listener.onDeleteStarted();
         if (hold <= 0) return;
         deleting = true;
+        haptics.tick(); // the ring has started
         view.postDelayed(delete, hold);
     }
 
@@ -101,7 +103,7 @@ final class VolumeButtons {
 
     private void onDeleteHeld() {
         cancelDelete();
-        view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        haptics.deleted();
         listener.onDelete();
     }
 
