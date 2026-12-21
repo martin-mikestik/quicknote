@@ -63,6 +63,7 @@ const P = {
   turbulence:   {v: 1.0,  min: 0,   max: 3,    step: 0.05, label: "Sideways scatter"},
   dyeFade:      {v: 0.9,  min: 0,   max: 4,    step: 0.05, label: "Smoke fade"},
   velFade:      {v: 0.4,  min: 0,   max: 4,    step: 0.05, label: "Motion fade"},
+  room:         {v: 0.6,  min: 0,   max: 1.5,  step: 0.05, label: "Room above screen (0 = wall)"},
   topFade:      {v: 6,    min: 0,   max: 20,   step: 0.5, label: "Fade at top edge"},
   density:      {v: 1.6,  min: 0.5, max: 6,    step: 0.1, label: "Opacity"},
   light:        {v: 0.5,  min: 0,   max: 1,    step: 0.05, label: "Shading"},
@@ -118,9 +119,9 @@ const FRAG = {
   splat: HEAD + `uniform sampler2D src; uniform vec2 point; uniform float radius; uniform vec4 value; uniform float aspect;
     void main(){ vec2 d = vUv - point; d.x *= aspect; float g = exp(-dot(d,d)/(radius*radius));
       o = texture(src, vUv) + value*g; }`,
-  advect: HEAD + `uniform sampler2D vel; uniform sampler2D src; uniform vec2 simTexel; uniform float dt; uniform float fade; uniform float edge;
+  advect: HEAD + `uniform sampler2D vel; uniform sampler2D src; uniform vec2 simTexel; uniform float dt; uniform float fade; uniform float edge; uniform float edgeStart;
     void main(){ vec2 p = vUv - dt*texture(vel, vUv).xy*simTexel;
-      float f = fade + edge*smoothstep(0.82, 1.0, vUv.y);
+      float f = fade + edge*smoothstep(edgeStart, 1.0, vUv.y);
       o = texture(src, p) / (1.0 + f*dt); }`,
   curl: HEAD + `uniform sampler2D vel;
     void main(){ float L=texture(vel,vL).y, R=texture(vel,vR).y, T=texture(vel,vT).x, B=texture(vel,vB).x; o = vec4(0.5*(R-L-T+B),0.,0.,1.); }`,
@@ -138,11 +139,11 @@ const FRAG = {
   gradient: HEAD + `uniform sampler2D p; uniform sampler2D vel;
     void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x; vec2 v=texture(vel,vUv).xy-vec2(R-L,T-B); o=vec4(v,0.,1.); }`,
   // Mean color of the mixed dye, opacity from density, light from above to look like volume.
-  display: HEAD + `uniform sampler2D dye; uniform vec2 dyeTexel; uniform float density; uniform float light; uniform float fade;
-    void main(){ vec4 d = texture(dye, vUv); float a = 1. - exp(-d.a*density);
+  display: HEAD + `uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform float density; uniform float light; uniform float fade;
+    void main(){ vec2 q = vec2(vUv.x, vUv.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);
       vec3 c = d.rgb / max(d.a, 1e-4);
-      float dx = texture(dye, vUv+vec2(dyeTexel.x,0.)).a - texture(dye, vUv-vec2(dyeTexel.x,0.)).a;
-      float dy = texture(dye, vUv+vec2(0.,dyeTexel.y)).a - texture(dye, vUv-vec2(0.,dyeTexel.y)).a;
+      float dx = texture(dye, q+vec2(dyeTexel.x,0.)).a - texture(dye, q-vec2(dyeTexel.x,0.)).a;
+      float dy = texture(dye, q+vec2(0.,dyeTexel.y)).a - texture(dye, q-vec2(0.,dyeTexel.y)).a;
       vec3 n = normalize(vec3(-dx*6., -dy*6., 1.));
       float shade = mix(1., 0.72 + 0.45*dot(n, normalize(vec3(-0.3, 0.8, 0.6))), light);
       a *= fade; o = vec4(clamp(c*shade, 0., 1.)*a, a); }`,
@@ -180,11 +181,15 @@ function target(w, h, internal, format) {
   const pair = {w, h, read: make(), write: make(), swap() { [this.read, this.write] = [this.write, this.read]; }};
   return pair;
 }
-const aspect = 390 / 844;
-const simW = Math.round(SIM_RES * aspect), simH = SIM_RES;
-const dyeW = Math.round(DYE_RES * aspect), dyeH = DYE_RES;
+// The simulation can reach above the screen: smoke rises out of sight there instead of
+// bouncing off the top. viewH is the part of the simulation's height that is on screen.
+let viewH, aspect, simW, simH, dyeW, dyeH;
 let vel, dye, prs, div, crl;
 function reset() {
+  viewH = 1 / (1 + P.room.v);
+  aspect = 390 / 844 * viewH;
+  simW = Math.round(SIM_RES * 390 / 844); simH = Math.round(SIM_RES / viewH);
+  dyeW = Math.round(DYE_RES * 390 / 844); dyeH = Math.round(DYE_RES / viewH);
   vel = target(simW, simH, gl.RG16F, gl.RG); prs = target(simW, simH, gl.R16F, gl.RED);
   div = target(simW, simH, gl.R16F, gl.RED); crl = target(simW, simH, gl.R16F, gl.RED);
   dye = target(dyeW, dyeH, gl.RGBA16F, gl.RGBA);
@@ -219,16 +224,17 @@ function splat(field, w, h, x, y, radius, value) {
     gl.uniform1f(p.u.radius, radius); gl.uniform4f(p.u.value, ...value); gl.uniform1f(p.u.aspect, aspect); });
   field.swap();
 }
+const edgeStart = () => P.room.v > 0 ? viewH : 0.82;
 function step(dt) {
   const ms = simTime * 1000;
   const r = fieldRect(ms), prev = fieldRect(Math.max(0, ms - dt * 1000));
   if (ms < P.flyMs.v) { // puffs along the trailing edge while the field flies
-    const vy = (r.bottom - prev.bottom) / dt * simH; // field speed in cells per second
+    const vy = (r.bottom - prev.bottom) * viewH / dt * simH; // field speed in cells per second
     for (let i = 0; i < P.puffs.v; i++) {
       const x = r.l + (r.r - r.l) * rand();
-      const y = r.bottom + (prev.bottom - r.bottom) * rand(); // spread over this frame's travel
+      const y = (r.bottom + (prev.bottom - r.bottom) * rand()) * viewH; // spread over this frame's travel
       const c = colors[Math.floor(rand() * colors.length)];
-      const size = P.puffSize.v * (0.6 + 0.8 * rand());
+      const size = P.puffSize.v * (0.6 + 0.8 * rand()) * viewH;
       const amount = P.emit.v * (0.5 + rand());
       splat(dye, dyeW, dyeH, x, y, size, [c[0] * amount, c[1] * amount, c[2] * amount, amount]);
       const side = (rand() - 0.5) * 2 * P.turbulence.v * 120;
@@ -246,9 +252,9 @@ function step(dt) {
   }
   run("gradient", vel.write.f, simW, simH, (p) => { tex("p", p, prs.read.t); tex("vel", p, vel.read.t); }); vel.swap();
   run("advect", vel.write.f, simW, simH, (p) => { tex("vel", p, vel.read.t); tex("src", p, vel.read.t);
-    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.velFade.v); gl.uniform1f(p.u.edge, P.topFade.v * 0.6); }); vel.swap();
+    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.velFade.v); gl.uniform1f(p.u.edge, P.topFade.v * 0.6); gl.uniform1f(p.u.edgeStart, edgeStart()); }); vel.swap();
   run("advect", dye.write.f, dyeW, dyeH, (p) => { tex("vel", p, vel.read.t); tex("src", p, dye.read.t);
-    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.dyeFade.v); gl.uniform1f(p.u.edge, P.topFade.v); }); dye.swap();
+    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.dyeFade.v); gl.uniform1f(p.u.edge, P.topFade.v); gl.uniform1f(p.u.edgeStart, edgeStart()); }); dye.swap();
   simTime += dt;
 }
 function draw() {
@@ -258,7 +264,7 @@ function draw() {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   const prog = progs.display; gl.useProgram(prog.p); unit = 0;
   gl.uniform2f(prog.u.texel, 1 / canvas.width, 1 / canvas.height);
-  tex("dye", prog, dye.read.t); gl.uniform2f(prog.u.dyeTexel, 1 / dyeW, 1 / dyeH);
+  tex("dye", prog, dye.read.t); gl.uniform2f(prog.u.dyeTexel, 1 / dyeW, 1 / dyeH); gl.uniform1f(prog.u.viewH, viewH);
   gl.uniform1f(prog.u.density, P.density.v); gl.uniform1f(prog.u.light, P.light.v); gl.uniform1f(prog.u.fade, fade);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   const r = fieldRect(t), el = document.getElementById("field");
