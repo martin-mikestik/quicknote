@@ -363,7 +363,7 @@ public class NoteActivity extends Activity
         }
         afterSaving(() -> {
             showInfo();
-            root.smoke(smokeColors());
+            root.smoke(OverlayLayout.Push.UP, smokeColors());
             root.pushTextField(OverlayLayout.Push.UP);
             setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
         });
@@ -445,6 +445,7 @@ public class NoteActivity extends Activity
                     }
                     WindowInsetsController insets = root.getWindowInsetsController();
                     if (insets != null) insets.hide(WindowInsets.Type.ime());
+                    root.smoke(direction, smokeColors()); // in the leaving note's colors
                     showInfo();
                     root.pushTextField(direction);
                     setEditing(false);

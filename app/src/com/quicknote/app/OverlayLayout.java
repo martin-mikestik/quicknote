@@ -132,16 +132,16 @@ final class OverlayLayout extends ViewGroup {
     }
 
     /**
-     * Colored smoke behind the text field as it flies off the top. Call it just before
-     * pushTextField(Push.UP). colors holds r, g, b (0 to 1) for each tag.
+     * Colored smoke behind the text field as it flies off up, left or right. Call it just
+     * before pushTextField(direction). colors holds r, g, b (0 to 1) for each tag.
      */
-    void smoke(float[] colors) {
+    void smoke(Push direction, float[] colors) {
         if (smoke == null) {
             smoke = new SmokeView(getContext());
             addView(smoke);
         }
         RectF rect = new RectF(textField.getLeft(), textField.getTop(), textField.getRight(), textField.getBottom());
-        smoke.play(rect, -(textField.getTop() + textField.getHeight()), SEND_MS, colors);
+        smoke.play(direction, rect, direction == Push.UP ? SEND_MS : PUSH_MS, colors);
     }
 
     /** Frees the smoke's GPU memory; it is made again on the next send. */

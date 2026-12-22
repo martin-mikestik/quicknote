@@ -43,12 +43,15 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
     private static final float TURBULENCE = 3;
     private static final float DYE_FADE = 0.9f;
     private static final float VEL_FADE = 1.35f;
-    /** Hidden height above the screen, as a share of the screen: smoke rises into it instead of bouncing. */
+    /** Hidden room past the edge the note leaves through, as a share of the screen: smoke drifts into it instead of bouncing. */
     private static final float ROOM = 1.5f;
+    /** Share of the puffs placed anywhere at the start rather than along the trailing edge. */
+    private static final float SPREAD_UP = 1;
+    private static final float SPREAD_SIDE = 0;
     private static final float TOP_FADE = 20;
     private static final float DENSITY = 1.8f;
     private static final float LIGHT = 0.5f;
-    /** The part of the simulation's height that is on screen. */
+    /** The part of the simulation's length that is on screen. */
     private static final float VIEW_H = 1 / (1 + ROOM);
     /** Where smoke starts fading: the top of the screen, or near it without room above. */
     private static final float EDGE_START = ROOM > 0 ? VIEW_H : 0.82f;
@@ -72,12 +75,13 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
     }
 
     /**
-     * Starts smoke behind a text field that flies from rect by dy pixels over flyMs,
-     * slowing down as it goes. colors holds r, g, b (0 to 1) for each tag.
+     * Starts smoke behind a text field at rect that flies off the screen in a direction over
+     * flyMs, slowing down as it goes. Up fills the whole screen; sideways stays within the
+     * text field's height. colors holds r, g, b (0 to 1) for each tag.
      */
-    void play(RectF rect, float dy, long flyMs, float[] colors) {
+    void play(OverlayLayout.Push direction, RectF rect, long flyMs, float[] colors) {
         RectF copy = new RectF(rect);
-        gl.post(() -> renderer.start(copy, dy, flyMs, colors));
+        gl.post(() -> renderer.start(direction, copy, flyMs, colors));
     }
 
     /** Stops the thread and frees the GPU memory. The view cannot be used afterwards. */
@@ -190,13 +194,19 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
         private Field vel, dye, prs, div, crl;
         private int simW, simH, dyeW, dyeH;
         private float aspect;
+        // The simulation always runs "upward": its y axis is the direction the note leaves in.
+        // Up: the whole screen. Sideways: the text field's band, turned on its side, walled
+        // above and below and open at both ends.
+        private OverlayLayout.Push direction;
+        private float simYpx; // the simulation's length in screen pixels, hidden room included
+        private float bandY;  // the visible band's bottom and height, as shares of the screen (y up)
+        private float bandH;
 
         private boolean running;
         private long lastFrame;
         private float time;
         private float puffDebt;
         private RectF field;
-        private float flyDy;
         private float flyMs;
         private float[] colors;
         private final Random random = new Random();
@@ -222,11 +232,28 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             if (w == width && h == height) return;
             width = w;
             height = h;
-            aspect = (float) w / h * VIEW_H; // of the whole simulation, room included
-            simH = Math.round(SIM_RES / VIEW_H);
-            simW = Math.max(8, Math.round(SIM_RES * (float) w / h));
-            dyeH = Math.round(DYE_RES / VIEW_H);
-            dyeW = Math.max(8, Math.round(DYE_RES * (float) w / h));
+            if (field == null) return;
+            try {
+                configure();
+            } catch (RuntimeException e) {
+                fail(e);
+            }
+        }
+
+        /** Sizes the simulation for the current direction and screen. */
+        private void configure() {
+            boolean up = direction == OverlayLayout.Push.UP;
+            float across = up ? width : field.height();
+            float along = up ? height : width;
+            simYpx = along / VIEW_H;
+            aspect = across / simYpx;
+            bandY = up ? 0 : 1 - field.bottom / height;
+            bandH = up ? 1 : field.height() / height;
+            // The same cell size in every direction: SIM_RES cells per screen height.
+            simW = Math.max(8, Math.round(across / height * SIM_RES));
+            simH = Math.round(simYpx / height * SIM_RES);
+            dyeW = Math.max(8, Math.round(across / height * DYE_RES));
+            dyeH = Math.round(simYpx / height * DYE_RES);
             resetFields();
         }
 
@@ -251,10 +278,10 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             display = EGL14.EGL_NO_DISPLAY;
         }
 
-        void start(RectF rect, float dy, long ms, float[] tagColors) {
+        void start(OverlayLayout.Push push, RectF rect, long ms, float[] tagColors) {
             if (broken) return;
+            direction = push;
             field = rect;
-            flyDy = dy;
             flyMs = ms;
             colors = tagColors;
             time = 0;
@@ -262,7 +289,7 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             if (surface == EGL14.EGL_NO_SURFACE) return; // starts once attached
             try {
                 makeCurrent();
-                resetFields();
+                configure();
                 startFrames();
             } catch (RuntimeException e) {
                 fail(e);
@@ -400,31 +427,60 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
             f.swap();
         }
 
-        /** Bottom edge of the text field at a moment, as a share of the screen height (y up). */
-        private float bottomAt(float ms) {
+        /** How far the text field has flown at a moment, from 0 to its whole distance. */
+        private float travelled(float ms) {
             float k = Math.min(1, ms / flyMs);
             float eased = 1 - (float) Math.pow(1 - k, 3); // DecelerateInterpolator(1.5)
-            return 1 - (field.bottom + flyDy * eased) / height;
+            float distance = direction == OverlayLayout.Push.UP ? field.bottom : width;
+            return distance * eased;
+        }
+
+        /** The text field's trailing edge at a moment: y in pixels going up, or x going sideways. */
+        private float edgeAt(float ms) {
+            float d = travelled(ms);
+            switch (direction) {
+                case RIGHT: return field.left + d;
+                case LEFT: return field.right - d;
+                default: return field.bottom - d;
+            }
+        }
+
+        private boolean open() {
+            return direction != OverlayLayout.Push.UP;
         }
 
         private void step(float dt) {
             float ms = time * 1000;
-            if (ms < flyMs) { // puffs along the trailing edge while the field flies
-                float bottom = bottomAt(ms);
-                float before = bottomAt(Math.max(0, ms - dt * 1000));
-                float vy = (bottom - before) * VIEW_H / dt * simH; // field speed in cells per second
-                float left = field.left / width;
-                float right = field.right / width;
+            if (ms < flyMs) { // puffs while the field flies: anywhere, or along its trailing edge
+                float now = edgeAt(ms);
+                float before = edgeAt(Math.max(0, ms - dt * 1000));
+                float speed = Math.abs(now - before) / dt / ((float) height / SIM_RES); // cells per second
+                boolean up = direction == OverlayLayout.Push.UP;
+                float spread = up ? SPREAD_UP : SPREAD_SIDE;
                 puffDebt += PUFFS_PER_SECOND * dt;
                 for (; puffDebt >= 1; puffDebt--) {
-                    float x = left + (right - left) * random.nextFloat();
-                    float y = (bottom + (before - bottom) * random.nextFloat()) * VIEW_H;
+                    float x;
+                    float y;
+                    if (random.nextFloat() < spread) {
+                        x = random.nextFloat();
+                        y = random.nextFloat() * VIEW_H;
+                    } else {
+                        float along = random.nextFloat(); // along the edge
+                        float edge = now + (before - now) * random.nextFloat(); // over this frame's travel
+                        if (up) {
+                            x = (field.left + field.width() * along) / width;
+                            y = (height - edge) / simYpx;
+                        } else {
+                            x = along;
+                            y = (direction == OverlayLayout.Push.RIGHT ? edge : width - edge) / simYpx;
+                        }
+                    }
                     int c = random.nextInt(colors.length / 3) * 3;
-                    float size = PUFF_SIZE * (0.6f + 0.8f * random.nextFloat()) * VIEW_H;
+                    float size = PUFF_SIZE * (0.6f + 0.8f * random.nextFloat()) * height / simYpx;
                     float amount = EMIT * (0.5f + random.nextFloat());
                     splat(dye, x, y, size, colors[c] * amount, colors[c + 1] * amount, colors[c + 2] * amount, amount);
                     float side = (random.nextFloat() - 0.5f) * 2 * TURBULENCE * 120;
-                    float lift = vy * WAKE * (0.5f + random.nextFloat());
+                    float lift = speed * WAKE * (0.5f + random.nextFloat());
                     splat(vel, x, y, size * 1.3f, side, lift, 0, 0);
                 }
             }
@@ -439,7 +495,10 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
                 GLES30.glUniform1f(p.u("dt"), dt);
             });
             vel.swap();
-            run("divergence", div.write[1], simW, simH, p -> texture(p, "vel", vel.read[0]));
+            run("divergence", div.write[1], simW, simH, p -> {
+                texture(p, "vel", vel.read[0]);
+                GLES30.glUniform1f(p.u("open"), open() ? 1 : 0);
+            });
             div.swap();
             run("scale", prs.write[1], simW, simH, p -> {
                 texture(p, "src", prs.read[0]);
@@ -450,12 +509,14 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
                 run("pressure", prs.write[1], simW, simH, p -> {
                     texture(p, "p", prs.read[0]);
                     texture(p, "div", div.read[0]);
+                    GLES30.glUniform1f(p.u("open"), open() ? 1 : 0);
                 });
                 prs.swap();
             }
             run("gradient", vel.write[1], simW, simH, p -> {
                 texture(p, "p", prs.read[0]);
                 texture(p, "vel", vel.read[0]);
+                GLES30.glUniform1f(p.u("open"), open() ? 1 : 0);
             });
             vel.swap();
             advect(vel, VEL_FADE, TOP_FADE * 0.6f, dt);
@@ -472,6 +533,7 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
                 GLES30.glUniform1f(p.u("fade"), fade);
                 GLES30.glUniform1f(p.u("edge"), edge);
                 GLES30.glUniform1f(p.u("edgeStart"), EDGE_START);
+                GLES30.glUniform1f(p.u("open"), open() ? 1 : 0);
             });
             f.swap();
         }
@@ -488,6 +550,9 @@ final class SmokeView extends TextureView implements TextureView.SurfaceTextureL
                     texture(p, "dye", dye.read[0]);
                     GLES30.glUniform2f(p.u("dyeTexel"), 1f / dyeW, 1f / dyeH);
                     GLES30.glUniform1f(p.u("viewH"), VIEW_H);
+                    GLES30.glUniform2f(p.u("band"), bandY, bandH);
+                    GLES30.glUniform1f(p.u("dir"), direction == OverlayLayout.Push.RIGHT ? 1
+                            : direction == OverlayLayout.Push.LEFT ? 2 : 0);
                     GLES30.glUniform1f(p.u("density"), DENSITY);
                     GLES30.glUniform1f(p.u("light"), LIGHT);
                     GLES30.glUniform1f(p.u("fade"), fade);

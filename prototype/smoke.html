@@ -38,12 +38,12 @@
   <canvas id="smoke"></canvas>
 </div>
 <div id="panel">
-  <h2>Tags on the sent note</h2>
+  <h2>Tags on the note that leaves</h2>
   <div class="tags" id="tags"></div>
   <h2>Look</h2>
   <div id="sliders"></div>
   <h2>Run</h2>
-  <button id="send">Send</button>
+  <button id="send">Send (up)</button><button id="right">Random (right)</button><button id="left">Previous (left)</button>
   <label><span>Freeze at (ms)</span><input type="range" id="freeze" min="0" max="1800" step="50" value="500"><b id="freezeV">500</b></label>
   <button id="render">Render frozen frame</button>
   <div id="info"></div>
@@ -54,6 +54,9 @@
 const P = {
   duration:     {v: 1550, min: 600, max: 3000, step: 50,  label: "Duration (ms)"},
   flyMs:        {v: 140,  min: 120, max: 600,  step: 10,  label: "Text field flight (ms)"},
+  pushMs:       {v: 240,  min: 120, max: 600,  step: 10,  label: "Sideways flight (ms)"},
+  spread:       {v: 1,    min: 0,   max: 1,    step: 0.05, label: "Send: start over whole screen (0 = trailing edge)"},
+  sideSpread:   {v: 0,    min: 0,   max: 1,    step: 0.05, label: "Sideways: start over whole band"},
   puffs:        {v: 3,    min: 1,   max: 12,   step: 1,   label: "Puffs per frame"},
   puffSize:     {v: 0.08, min: 0.01, max: 0.08, step: 0.005, label: "Puff size"},
   emit:         {v: 0.3,  min: 0.2, max: 3,    step: 0.05, label: "Smoke amount"},
@@ -63,8 +66,8 @@ const P = {
   turbulence:   {v: 3,  min: 0,   max: 3,    step: 0.05, label: "Sideways scatter"},
   dyeFade:      {v: 0.9,  min: 0,   max: 4,    step: 0.05, label: "Smoke fade"},
   velFade:      {v: 1.35,  min: 0,   max: 4,    step: 0.05, label: "Motion fade"},
-  room:         {v: 1.5,  min: 0,   max: 1.5,  step: 0.05, label: "Room above screen (0 = wall)"},
-  topFade:      {v: 20,    min: 0,   max: 20,   step: 0.5, label: "Fade at top edge"},
+  room:         {v: 1.5,  min: 0,   max: 1.5,  step: 0.05, label: "Room beyond the edge (0 = wall)"},
+  topFade:      {v: 20,    min: 0,   max: 20,   step: 0.5, label: "Fade beyond the edge"},
   density:      {v: 1.8,  min: 0.5, max: 6,    step: 0.1, label: "Opacity"},
   light:        {v: 0.5,  min: 0,   max: 1,    step: 0.05, label: "Shading"},
 };
@@ -119,8 +122,9 @@ const FRAG = {
   splat: HEAD + `uniform sampler2D src; uniform vec2 point; uniform float radius; uniform vec4 value; uniform float aspect;
     void main(){ vec2 d = vUv - point; d.x *= aspect; float g = exp(-dot(d,d)/(radius*radius));
       o = texture(src, vUv) + value*g; }`,
-  advect: HEAD + `uniform sampler2D vel; uniform sampler2D src; uniform vec2 simTexel; uniform float dt; uniform float fade; uniform float edge; uniform float edgeStart;
+  advect: HEAD + `uniform sampler2D vel; uniform sampler2D src; uniform vec2 simTexel; uniform float dt; uniform float fade; uniform float edge; uniform float edgeStart; uniform float open;
     void main(){ vec2 p = vUv - dt*texture(vel, vUv).xy*simTexel;
+      if (open > 0.5 && (p.y < 0. || p.y > 1.)) { o = vec4(0.); return; } // clean air flows in through open ends
       float f = fade + edge*smoothstep(edgeStart, 1.0, vUv.y);
       o = texture(src, p) / (1.0 + f*dt); }`,
   curl: HEAD + `uniform sampler2D vel;
@@ -130,17 +134,23 @@ const FRAG = {
     void main(){ float L=texture(curl,vL).x, R=texture(curl,vR).x, T=texture(curl,vT).x, B=texture(curl,vB).x, C=texture(curl,vUv).x;
       vec2 f = 0.5*vec2(abs(T)-abs(B), abs(R)-abs(L)); f /= length(f)+1e-4; f *= strength*C; f.y *= -1.;
       vec2 v = texture(vel,vUv).xy + f*dt; v.y += buoy*texture(dye,vUv).a*dt*8.; o = vec4(clamp(v,-1000.,1000.),0.,1.); }`,
-  divergence: HEAD + `uniform sampler2D vel;
+  // Walls reflect the flow. With open ends (sideways), air flows freely through both ends.
+  divergence: HEAD + `uniform sampler2D vel; uniform float open;
     void main(){ float L=texture(vel,vL).x, R=texture(vel,vR).x, T=texture(vel,vT).y, B=texture(vel,vB).y;
-      vec2 C=texture(vel,vUv).xy; if(vL.x<0.)L=-C.x; if(vR.x>1.)R=-C.x; if(vT.y>1.)T=-C.y; if(vB.y<0.)B=-C.y; o=vec4(0.5*(R-L+T-B),0.,0.,1.); }`,
+      vec2 C=texture(vel,vUv).xy; float e = open > 0.5 ? 1. : -1.;
+      if(vL.x<0.)L=-C.x; if(vR.x>1.)R=-C.x; if(vT.y>1.)T=e*C.y; if(vB.y<0.)B=e*C.y; o=vec4(0.5*(R-L+T-B),0.,0.,1.); }`,
   scale: HEAD + `uniform sampler2D src; uniform float k; void main(){ o = k*texture(src,vUv); }`,
-  pressure: HEAD + `uniform sampler2D p; uniform sampler2D div;
-    void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x; o=vec4((L+R+B+T-texture(div,vUv).x)*0.25,0.,0.,1.); }`,
-  gradient: HEAD + `uniform sampler2D p; uniform sampler2D vel;
-    void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x; vec2 v=texture(vel,vUv).xy-vec2(R-L,T-B); o=vec4(v,0.,1.); }`,
+  pressure: HEAD + `uniform sampler2D p; uniform sampler2D div; uniform float open;
+    void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x;
+      if (open > 0.5) { if (vT.y > 1.) T = 0.; if (vB.y < 0.) B = 0.; } o=vec4((L+R+B+T-texture(div,vUv).x)*0.25,0.,0.,1.); }`,
+  gradient: HEAD + `uniform sampler2D p; uniform sampler2D vel; uniform float open;
+    void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x;
+      if (open > 0.5) { if (vT.y > 1.) T = 0.; if (vB.y < 0.) B = 0.; } vec2 v=texture(vel,vUv).xy-vec2(R-L,T-B); o=vec4(v,0.,1.); }`,
   // Mean color of the mixed dye, opacity from density, light from above to look like volume.
-  display: HEAD + `uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform float density; uniform float light; uniform float fade;
-    void main(){ vec2 q = vec2(vUv.x, vUv.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);
+  display: HEAD + `uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform vec2 band; uniform float dir; uniform float density; uniform float light; uniform float fade;
+    void main(){ float ly = (vUv.y - band.x)/band.y; if (ly < 0. || ly > 1.) { o = vec4(0.); return; }
+      vec2 s = dir < 0.5 ? vec2(vUv.x, ly) : dir < 1.5 ? vec2(ly, vUv.x) : vec2(ly, 1. - vUv.x);
+      vec2 q = vec2(s.x, s.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);
       vec3 c = d.rgb / max(d.a, 1e-4);
       float dx = texture(dye, q+vec2(dyeTexel.x,0.)).a - texture(dye, q-vec2(dyeTexel.x,0.)).a;
       float dy = texture(dye, q+vec2(0.,dyeTexel.y)).a - texture(dye, q-vec2(0.,dyeTexel.y)).a;
@@ -181,15 +191,23 @@ function target(w, h, internal, format) {
   const pair = {w, h, read: make(), write: make(), swap() { [this.read, this.write] = [this.write, this.read]; }};
   return pair;
 }
-// The simulation can reach above the screen: smoke rises out of sight there instead of
-// bouncing off the top. viewH is the part of the simulation's height that is on screen.
-let viewH, aspect, simW, simH, dyeW, dyeH;
+// The simulation always runs "upward": its y axis is the direction the note leaves in.
+// Up: the whole screen. Sideways: only the band of the text field, walled above and below,
+// turned on its side. Past the edge the note leaves through there is hidden room, so smoke
+// drifts out of sight instead of bouncing. viewH is the visible part of the simulation's length.
+const W = 390, H = 844, TF = {l: 16, r: 374, top: 72, h: 236};
+let mode = "up", viewH, aspect, simW, simH, dyeW, dyeH, simYpx, band, dir;
 let vel, dye, prs, div, crl;
 function reset() {
+  const visX = mode === "up" ? W : TF.h, visY = mode === "up" ? H : W; // across, along
   viewH = 1 / (1 + P.room.v);
-  aspect = 390 / 844 * viewH;
-  simW = Math.round(SIM_RES * 390 / 844); simH = Math.round(SIM_RES / viewH);
-  dyeW = Math.round(DYE_RES * 390 / 844); dyeH = Math.round(DYE_RES / viewH);
+  simYpx = visY / viewH;
+  aspect = visX / simYpx;
+  band = mode === "up" ? [0, 1] : [1 - (TF.top + TF.h) / H, TF.h / H];
+  dir = {up: 0, right: 1, left: 2}[mode];
+  // the same cell size in every direction: SIM_RES cells per screen height
+  simW = Math.max(8, Math.round(visX / H * SIM_RES)); simH = Math.round(simYpx / H * SIM_RES);
+  dyeW = Math.max(8, Math.round(visX / H * DYE_RES)); dyeH = Math.round(simYpx / H * DYE_RES);
   vel = target(simW, simH, gl.RG16F, gl.RG); prs = target(simW, simH, gl.R16F, gl.RED);
   div = target(simW, simH, gl.R16F, gl.RED); crl = target(simW, simH, gl.R16F, gl.RED);
   dye = target(dyeW, dyeH, gl.RGBA16F, gl.RGBA);
@@ -210,9 +228,21 @@ let colors = [], seed = 1, simTime = 0, rand = Math.random;
 function mulberry(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a);
   t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const easeDecel = (x) => 1 - Math.pow(1 - x, 3); // close to Android's DecelerateInterpolator(1.5)
-function fieldRect(t) { // in uv, y up; returns null once it is off screen
-  const top0 = 72, h = 236, k = Math.min(1, t / P.flyMs.v), y = top0 - easeDecel(k) * (top0 + h);
-  return {l: 16 / 390, r: 374 / 390, bottom: 1 - (y + h) / 844, top: 1 - y / 844, k};
+const open = () => mode === "up" ? 0 : 1;
+const spread = () => mode === "up" ? P.spread.v : P.sideSpread.v;
+const flyMs = () => mode === "up" ? P.flyMs.v : P.pushMs.v;
+function fieldRect(t) { // in screen pixels, y down, like the app's pushTextField
+  const e = easeDecel(Math.min(1, t / flyMs()));
+  const dx = mode === "right" ? W : mode === "left" ? -W : 0, dy = mode === "up" ? -(TF.top + TF.h) : 0;
+  return {l: TF.l + dx * e, r: TF.r + dx * e, top: TF.top + dy * e, bottom: TF.top + TF.h + dy * e, x: dx * e, y: dy * e};
+}
+// The edge the note leaves behind, along the direction it travels, in pixels.
+const trailing = (r) => mode === "up" ? -r.bottom : mode === "right" ? r.l : -r.r;
+// A screen point in simulation coordinates.
+function toSim(px, py) {
+  if (mode === "up") return [px / W, (H - py) / simYpx];
+  const u = (TF.top + TF.h - py) / TF.h;
+  return [u, (mode === "right" ? px : W - px) / simYpx];
 }
 function startSend() {
   const on = HUES.filter((t) => tagOn.has(t.n));
@@ -228,13 +258,19 @@ const edgeStart = () => P.room.v > 0 ? viewH : 0.82;
 function step(dt) {
   const ms = simTime * 1000;
   const r = fieldRect(ms), prev = fieldRect(Math.max(0, ms - dt * 1000));
-  if (ms < P.flyMs.v) { // puffs along the trailing edge while the field flies
-    const vy = (r.bottom - prev.bottom) * viewH / dt * simH; // field speed in cells per second
+  if (ms < flyMs()) { // puffs while the field flies: over the whole area, or along its trailing edge
+    const vy = (trailing(r) - trailing(prev)) / dt / (H / SIM_RES); // field speed in cells per second
     for (let i = 0; i < P.puffs.v; i++) {
-      const x = r.l + (r.r - r.l) * rand();
-      const y = (r.bottom + (prev.bottom - r.bottom) * rand()) * viewH; // spread over this frame's travel
+      let x, y;
+      if (rand() < spread()) {
+        x = rand(); y = rand() * viewH;
+      } else {
+        const a = rand(), b = rand(); // along the edge, and over this frame's travel
+        [x, y] = mode === "up" ? toSim(r.l + (r.r - r.l) * a, r.bottom + (prev.bottom - r.bottom) * b)
+          : toSim((mode === "right" ? r.l + (prev.l - r.l) * b : r.r + (prev.r - r.r) * b), r.top + TF.h * a);
+      }
       const c = colors[Math.floor(rand() * colors.length)];
-      const size = P.puffSize.v * (0.6 + 0.8 * rand()) * viewH;
+      const size = P.puffSize.v * (0.6 + 0.8 * rand()) * H / simYpx;
       const amount = P.emit.v * (0.5 + rand());
       splat(dye, dyeW, dyeH, x, y, size, [c[0] * amount, c[1] * amount, c[2] * amount, amount]);
       const side = (rand() - 0.5) * 2 * P.turbulence.v * 120;
@@ -245,16 +281,16 @@ function step(dt) {
   run("curl", crl.write.f, simW, simH, (p) => tex("vel", p, vel.read.t)); crl.swap();
   run("force", vel.write.f, simW, simH, (p) => { tex("vel", p, vel.read.t); tex("curl", p, crl.read.t); tex("dye", p, dye.read.t);
     gl.uniform1f(p.u.strength, P.curl.v); gl.uniform1f(p.u.buoy, P.buoyancy.v); gl.uniform1f(p.u.dt, dt); }); vel.swap();
-  run("divergence", div.write.f, simW, simH, (p) => tex("vel", p, vel.read.t)); div.swap();
+  run("divergence", div.write.f, simW, simH, (p) => { tex("vel", p, vel.read.t); gl.uniform1f(p.u.open, open()); }); div.swap();
   run("scale", prs.write.f, simW, simH, (p) => { tex("src", p, prs.read.t); gl.uniform1f(p.u.k, 0.8); }); prs.swap();
   for (let i = 0; i < PRESSURE_ITER; i++) {
-    run("pressure", prs.write.f, simW, simH, (p) => { tex("p", p, prs.read.t); tex("div", p, div.read.t); }); prs.swap();
+    run("pressure", prs.write.f, simW, simH, (p) => { tex("p", p, prs.read.t); tex("div", p, div.read.t); gl.uniform1f(p.u.open, open()); }); prs.swap();
   }
-  run("gradient", vel.write.f, simW, simH, (p) => { tex("p", p, prs.read.t); tex("vel", p, vel.read.t); }); vel.swap();
+  run("gradient", vel.write.f, simW, simH, (p) => { tex("p", p, prs.read.t); tex("vel", p, vel.read.t); gl.uniform1f(p.u.open, open()); }); vel.swap();
   run("advect", vel.write.f, simW, simH, (p) => { tex("vel", p, vel.read.t); tex("src", p, vel.read.t);
-    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.velFade.v); gl.uniform1f(p.u.edge, P.topFade.v * 0.6); gl.uniform1f(p.u.edgeStart, edgeStart()); }); vel.swap();
+    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.velFade.v); gl.uniform1f(p.u.edge, P.topFade.v * 0.6); gl.uniform1f(p.u.edgeStart, edgeStart()); gl.uniform1f(p.u.open, open()); }); vel.swap();
   run("advect", dye.write.f, dyeW, dyeH, (p) => { tex("vel", p, vel.read.t); tex("src", p, dye.read.t);
-    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.dyeFade.v); gl.uniform1f(p.u.edge, P.topFade.v); gl.uniform1f(p.u.edgeStart, edgeStart()); }); dye.swap();
+    gl.uniform2f(p.u.simTexel, 1 / simW, 1 / simH); gl.uniform1f(p.u.dt, dt); gl.uniform1f(p.u.fade, P.dyeFade.v); gl.uniform1f(p.u.edge, P.topFade.v); gl.uniform1f(p.u.edgeStart, edgeStart()); gl.uniform1f(p.u.open, open()); }); dye.swap();
   simTime += dt;
 }
 function draw() {
@@ -264,11 +300,11 @@ function draw() {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   const prog = progs.display; gl.useProgram(prog.p); unit = 0;
   gl.uniform2f(prog.u.texel, 1 / canvas.width, 1 / canvas.height);
-  tex("dye", prog, dye.read.t); gl.uniform2f(prog.u.dyeTexel, 1 / dyeW, 1 / dyeH); gl.uniform1f(prog.u.viewH, viewH);
+  tex("dye", prog, dye.read.t); gl.uniform2f(prog.u.dyeTexel, 1 / dyeW, 1 / dyeH); gl.uniform1f(prog.u.viewH, viewH); gl.uniform2f(prog.u.band, band[0], band[1]); gl.uniform1f(prog.u.dir, dir);
   gl.uniform1f(prog.u.density, P.density.v); gl.uniform1f(prog.u.light, P.light.v); gl.uniform1f(prog.u.fade, fade);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
-  const r = fieldRect(t), el = document.getElementById("field");
-  el.style.transform = `translateY(${(1 - r.top) * 844 - 72}px)`;
+  const r = fieldRect(t);
+  document.getElementById("field").style.transform = `translate(${r.x}px, ${r.y}px)`;
 }
 
 let running = false, last = 0, frames = 0, simMs = 0;
@@ -281,16 +317,17 @@ function loop(now) {
   else { running = false; document.getElementById("info").textContent = `${frames} frames, ${(simMs / frames).toFixed(1)} ms per step here`;
          document.getElementById("field").style.transform = ""; }
 }
-document.getElementById("send").onclick = () => {
-  seed = Math.random(); startSend(); running = true; frames = 0; simMs = 0; last = performance.now(); requestAnimationFrame(loop);
+const play = (m) => {
+  mode = m; seed = Math.random(); startSend(); running = true; frames = 0; simMs = 0; last = performance.now(); requestAnimationFrame(loop);
 };
+for (const m of ["send", "right", "left"]) document.getElementById(m).onclick = () => play(m === "send" ? "up" : m);
 document.getElementById("render").onclick = () => {
   running = false; seed = 0.042; startSend();
   const target = parseFloat(freeze.value) / 1000;
   while (simTime < target) step(1 / 60);
   draw(); gl.finish();
 };
-window.renderAt = (ms, s) => { freeze.value = ms; document.getElementById("freezeV").textContent = ms; document.getElementById("render").click(); if (s !== undefined) {} };
+window.renderAt = (ms, m) => { if (m) mode = m; freeze.value = ms; document.getElementById("freezeV").textContent = ms; document.getElementById("render").click(); };
 </script>
 </body>
 </html>
