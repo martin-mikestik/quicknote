@@ -8,6 +8,10 @@ An Android note box built to open as fast as possible. It floats over the dimmed
 - **Tags**: letters, digits and `-`, each with a color. Swipe left, then right, and keep sliding to step through tags, most recently used first; lift to add or remove the one in the middle. How far to slide per tag is set in settings (sensitivity 1 to 5). The "Find tag" action searches by name, and "Create tag" makes a new one. Tag colors are set in settings. Tags go into the note's front matter, where Obsidian reads them.
 - **Share into QuickNote**: share text or a link from any app and pick QuickNote: it opens a new note with it.
 - **Lock screen tile**: add the "New note" tile to Quick Settings. On a locked phone it opens a write-only note screen over the lock screen; the random note, previous note and settings ask for an unlock first, and the screen closes as soon as it is hidden.
+- **Hold animation**: choose in settings what shows while volume down is held to delete: a ring, a fuse burning around the note, a rising red tide, or the note trembling.
+- **Taps**: double tap and triple tap on the gesture field can be given actions like the drawn gestures.
+- **Tag filter**: the "Filter previous notes by tag" action picks tags; previous note then only shows notes with at least one of them, until "Show all". The info line shows the filter.
+- **Empty notes**: sending or deleting an empty note plays the animation and stores nothing.
 - **Delete animation**: choose in settings how a deleted note goes: it turns to dust, vanishes in smoke, or crumples and drops.
 - **Smoke**: a note that leaves (sent up, or pushed left or right by the random, previous and history actions) leaves colored smoke in its tags' colors (grey-white without tags), simulated on the GPU. Sent notes fill the whole screen with it; sideways smoke stays within the text field's height. Tune it in `prototype/smoke.html` (open it in a browser), copy its values into `SmokeView.java`, and run `python3 prototype/gen_shaders.py` to copy its shaders.
 - **Random note**: shows a stored note, picked with importance as its weight.

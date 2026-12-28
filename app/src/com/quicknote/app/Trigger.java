@@ -18,6 +18,9 @@ enum Trigger {
     UP_RIGHT("UR", "↑→", "Up, then right", Action.NONE),
     DOWN_LEFT("DL", "↓←", "Down, then left", Action.NONE),
     DOWN_RIGHT("DR", "↓→", "Down, then right", Action.NONE),
+    // Taps are not strokes; these strings only name them and never match a drawn shape.
+    DOUBLE_TAP("TT", "••", "Double tap", Action.NONE),
+    TRIPLE_TAP("TTT", "•••", "Triple tap", Action.NONE),
     VOLUME_UP(null, "+", "Volume up, short press", Action.NONE),
     VOLUME_UP_LONG(null, "+ +", "Volume up, long press", Action.NONE),
     VOLUME_DOWN(null, "−", "Volume down, short press", Action.NONE);
@@ -37,6 +40,11 @@ enum Trigger {
 
     boolean isButton() {
         return strokes == null;
+    }
+
+    /** A double or triple tap on the gesture field: no shape is drawn. */
+    boolean isTap() {
+        return this == DOUBLE_TAP || this == TRIPLE_TAP;
     }
 
     /** Returns null when no gesture has these strokes. */

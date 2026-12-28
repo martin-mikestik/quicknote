@@ -248,4 +248,34 @@ final class TagDialogs {
         Fonts.style(a, dialog);
         query.requestFocus();
     }
+
+    /**
+     * Picks the tags that previous notes must have at least one of. Hands back the chosen tags,
+     * which are empty to show every note again.
+     */
+    static void filter(Activity a, Tags tags, List<String> current, Consumer<List<String>> done) {
+        List<String> names = tags.names();
+        if (names.isEmpty()) {
+            Toast.makeText(a, "No tags yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        CharSequence[] labels = new CharSequence[names.size()];
+        boolean[] checked = new boolean[names.size()];
+        for (int i = 0; i < names.size(); i++) {
+            labels[i] = tags.label(names.get(i));
+            for (String c : current) checked[i] |= TagSearch.key(c).equals(TagSearch.key(names.get(i)));
+        }
+        AlertDialog dialog = new AlertDialog.Builder(a)
+                .setTitle("Previous notes with any of")
+                .setMultiChoiceItems(labels, checked, (d, which, on) -> checked[which] = on)
+                .setPositiveButton("Filter", (d, w) -> {
+                    List<String> chosen = new ArrayList<>();
+                    for (int i = 0; i < names.size(); i++) if (checked[i]) chosen.add(names.get(i));
+                    done.accept(chosen);
+                })
+                .setNeutralButton("Show all", (d, w) -> done.accept(new ArrayList<>()))
+                .setNegativeButton("Cancel", null)
+                .show();
+        Fonts.style(a, dialog);
+    }
 }

@@ -42,7 +42,7 @@ public final class StrokeRecognizerTest {
 
     public static void main(String[] args) {
         for (Trigger g : Trigger.values()) {
-            if (g.isButton()) continue;
+            if (g.isButton() || g.isTap()) continue; // nothing to draw
             float x = 150, y = 150;
             float[] p = new float[2 + 2 * g.strokes.length()];
             p[0] = x;

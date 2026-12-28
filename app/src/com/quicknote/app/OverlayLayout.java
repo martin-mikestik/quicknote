@@ -227,8 +227,8 @@ final class OverlayLayout extends ViewGroup {
     void smoke(Push direction, float[] colors) {
         SmokeView smoke = smokeView();
         RectF rect = new RectF(textField.getLeft(), textField.getTop(), textField.getRight(), textField.getBottom());
-        // Sideways smoke reaches from the top of the screen to the gesture field's border.
-        smoke.play(direction, rect, 0, gestureField.getTop(), direction == Push.UP ? SEND_MS : PUSH_MS, colors);
+        // Sideways smoke starts in the text field's band but can spread over the whole screen.
+        smoke.play(direction, rect, 0, getHeight(), direction == Push.UP ? SEND_MS : PUSH_MS, colors);
     }
 
     /** Frees the smoke's GPU memory; it is made again on the next send. */
@@ -291,7 +291,8 @@ final class OverlayLayout extends ViewGroup {
         // Centred on the part of the screen the keyboard leaves free.
         int ringLeft = (r - l - dp(150)) / 2;
         int ringTop = (height - keyboard - dp(150)) / 2;
-        place(ring, ringLeft, ringTop, ringLeft + dp(150), ringTop + dp(150));
+        place(ring, 0, 0, r - l, height); // other styles draw on the text field
+        ((HoldRing) ring).setRing(ringLeft, ringTop, dp(150));
         if (smoke != null) place(smoke, 0, 0, r - l, height);
     }
 

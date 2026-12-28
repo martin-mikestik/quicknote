@@ -48,6 +48,7 @@ final class NoteStore {
     private static final String TAG_SENSITIVITY = "tag_sensitivity";
     private static final String HISTORY_LIMIT = "history_limit";
     private static final String DELETE_STYLE = "delete_style";
+    private static final String HOLD_STYLE = "hold_style";
     private static NoteStore instance;
 
     static final class Stored {
@@ -170,17 +171,23 @@ final class NoteStore {
         }
     }
 
-    /** The note that was on screen before this one, or null. */
-    Stored previous(Note current) {
+    /**
+     * The note that was on screen before this one, or null. With tags to filter by, only a
+     * note with at least one of them counts; others are skipped.
+     */
+    Stored previous(Note current, List<String> filter) {
         List<Long> path = history().path();
         long currentId = current.uri == null ? -1 : ContentUris.parseId(current.uri);
         for (int i = path.size() - 1; i >= 0; i--) {
             if (path.get(i) == currentId) continue;
             Stored stored = load(path.get(i));
-            if (stored != null) return new Stored(stored.note, stored.file, i + 1);
+            if (stored != null && TagSearch.anyOf(stored.file.tags, filter)) {
+                return new Stored(stored.note, stored.file, i + 1);
+            }
         }
         return null;
     }
+
 
     /** Records that a note loaded from here is now on screen. */
     void shown(Stored stored) {
@@ -218,6 +225,18 @@ final class NoteStore {
     /** Any thread. */
     void setDeleteTenths(int tenths) {
         prefs().edit().putInt(DELETE_TENTHS, tenths).apply();
+    }
+
+    /** What shows while volume down is held to delete. Any thread. */
+    HoldRing.Style getHoldStyle() {
+        String name = prefs().getString(HOLD_STYLE, HoldRing.Style.RING.name());
+        for (HoldRing.Style s : HoldRing.Style.values()) if (s.name().equals(name)) return s;
+        return HoldRing.Style.RING;
+    }
+
+    /** Any thread. */
+    void setHoldStyle(HoldRing.Style style) {
+        prefs().edit().putString(HOLD_STYLE, style.name()).apply();
     }
 
     /** How a deleted note leaves the screen. Any thread. */

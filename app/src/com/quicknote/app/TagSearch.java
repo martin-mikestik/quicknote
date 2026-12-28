@@ -53,4 +53,15 @@ final class TagSearch {
         }
         return true;
     }
+
+    /** True with no filter, or if tags has at least one of the filter's tags, case ignored. */
+    static boolean anyOf(java.util.List<String> tags, java.util.List<String> filter) {
+        if (filter.isEmpty()) return true;
+        for (String tag : tags) {
+            for (String wanted : filter) {
+                if (key(tag).equals(key(wanted))) return true;
+            }
+        }
+        return false;
+    }
 }

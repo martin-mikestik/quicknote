@@ -7,6 +7,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 
 import java.util.Collections;
@@ -38,6 +39,9 @@ final class GesturePad extends View {
 
         /** How far the finger moves for each tag, in dp. */
         float tagStepDp();
+
+        /** False for a gesture set to do nothing, so a stray double tap does nothing. */
+        boolean isAssigned(Trigger trigger);
     }
 
     private final Listener listener;
@@ -59,6 +63,14 @@ final class GesturePad extends View {
     private float downX;
     private float downY;
     private boolean tracking;
+    private int taps;
+    private long lastTapAt;
+    private float lastTapX;
+    private float lastTapY;
+    private final Runnable fireTaps = () -> {
+        if (taps == 2) fireTap(Trigger.DOUBLE_TAP);
+        taps = 0;
+    };
     private boolean moved;
     private boolean adjusting;
     private boolean tagging;
@@ -133,8 +145,16 @@ final class GesturePad extends View {
             case MotionEvent.ACTION_UP:
                 addPoints(e);
                 boolean fire = tracking && moved && !adjusting && !tagging;
+                boolean tap = tracking && !moved && !adjusting && !tagging
+                        && e.getEventTime() - e.getDownTime() < ViewConfiguration.getLongPressTimeout();
                 lift();
-                if (fire) listener.onGesture(Trigger.fromStrokes(recognizer.finish()));
+                if (fire) {
+                    taps = 0;
+                    removeCallbacks(fireTaps);
+                    listener.onGesture(Trigger.fromStrokes(recognizer.finish()));
+                } else if (tap) {
+                    onTap(e.getX(), e.getY(), e.getEventTime());
+                }
                 break;
             case MotionEvent.ACTION_CANCEL:
                 reset();
@@ -143,6 +163,35 @@ final class GesturePad extends View {
                 break;
         }
         return true;
+    }
+
+    /**
+     * Counts taps close together in time and place. A double tap waits briefly in case a third
+     * follows, but only if a triple tap is assigned.
+     */
+    private void onTap(float x, float y, long time) {
+        removeCallbacks(fireTaps);
+        boolean chained = taps > 0 && time - lastTapAt <= ViewConfiguration.getDoubleTapTimeout()
+                && Math.hypot(x - lastTapX, y - lastTapY) < 48 * density;
+        taps = chained ? taps + 1 : 1;
+        lastTapAt = time;
+        lastTapX = x;
+        lastTapY = y;
+        if (taps >= 3) {
+            taps = 0;
+            fireTap(Trigger.TRIPLE_TAP);
+        } else if (taps == 2) {
+            if (listener.isAssigned(Trigger.TRIPLE_TAP)) {
+                postDelayed(fireTaps, ViewConfiguration.getDoubleTapTimeout());
+            } else {
+                taps = 0;
+                fireTap(Trigger.DOUBLE_TAP);
+            }
+        }
+    }
+
+    private void fireTap(Trigger trigger) {
+        if (listener.isAssigned(trigger)) listener.onGesture(trigger);
     }
 
     private void addPoints(MotionEvent e) {

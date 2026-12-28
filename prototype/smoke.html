@@ -198,8 +198,8 @@ function target(w, h, internal, format) {
 // turned on its side. Past the edge the note leaves through there is hidden room, so smoke
 // drifts out of sight instead of bouncing. viewH is the visible part of the simulation's length.
 const W = 390, H = 844, TF = {l: 16, r: 374, top: 72, h: 236};
-// Sideways smoke reaches from the top of the screen down to the gesture field's border.
-const BAND = {top: 0, bottom: 320};
+// Sideways smoke starts only in the text field's band, but can spread over the whole screen.
+const BAND = {top: 0, bottom: H};
 let mode = "up", viewH, viewY0, aspect, simW, simH, dyeW, dyeH, simYpx, band, dir;
 let vel, dye, prs, div, crl;
 function reset() {

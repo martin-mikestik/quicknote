@@ -50,6 +50,11 @@ public class NoteActivity extends Activity
 
     private static final ExecutorService IO = NoteStore.IO;
     private static boolean processUsed;
+    /**
+     * Tags that previous notes must have at least one of; empty for all notes. Kept for as long
+     * as the app is in memory, so launching never reads it.
+     */
+    private static final List<String> filter = new ArrayList<>();
 
     private NoteStore store;
     private Note note;
@@ -148,7 +153,7 @@ public class NoteActivity extends Activity
         textField.addView(status);
         showInfo();
 
-        ring = new HoldRing(this);
+        ring = new HoldRing(this, textField);
         gestureField = new GesturePad(this, this);
         applyFonts();
         root = new OverlayLayout(this, textField, gestureField, ring,
@@ -218,6 +223,11 @@ public class NoteActivity extends Activity
     }
 
     @Override
+    public boolean isAssigned(Trigger trigger) {
+        return actionFor(trigger) != Action.NONE;
+    }
+
+    @Override
     public Action actionFor(Trigger trigger) {
         return new TriggerSettings(this).get(trigger);
     }
@@ -244,8 +254,20 @@ public class NoteActivity extends Activity
                         OverlayLayout.Push.RIGHT));
                 break;
             case PREVIOUS:
-                whenUnlocked(() -> showStored(current -> store.previous(current), "No previous note",
-                        OverlayLayout.Push.LEFT));
+                whenUnlocked(() -> {
+                    List<String> only = new ArrayList<>(filter);
+                    showStored(current -> store.previous(current, only),
+                            only.isEmpty() ? "No previous note" : "No previous note with these tags",
+                            OverlayLayout.Push.LEFT);
+                });
+                break;
+            case FILTER:
+                TagDialogs.filter(this, tags(), filter, chosen -> {
+                    filter.clear();
+                    filter.addAll(chosen);
+                    showInfo();
+                    flash(chosen.isEmpty() ? "Showing all notes" : "Filter on");
+                });
                 break;
             case FIND_TAG:
                 TagDialogs.find(this, tags(), this::hasTag, this::toggleTag);
@@ -327,12 +349,16 @@ public class NoteActivity extends Activity
     /** Importance and tags, under the text. */
     private void showInfo() {
         status.removeCallbacks(showInfo);
-        if (tags.isEmpty()) {
-            status.setText("Importance " + importance); // no need to read the tags at launch
-        } else {
-            status.setText(new android.text.SpannableStringBuilder("Importance " + importance + "   ")
-                    .append(tags().labels(tags)));
+        android.text.SpannableStringBuilder info = new android.text.SpannableStringBuilder("Importance " + importance);
+        // no need to read the tags at launch, when there are none
+        if (!tags.isEmpty()) info.append("   ").append(tags().labels(tags));
+        if (!filter.isEmpty()) {
+            int start = info.length();
+            info.append("   ⏴ only ");
+            info.setSpan(new android.text.style.ForegroundColorSpan(0xFF8A8A8A), start, info.length(), 0);
+            info.append(tags().labels(filter));
         }
+        status.setText(info);
     }
 
     /** Shows a message in place of the importance for a moment. */
@@ -357,8 +383,12 @@ public class NoteActivity extends Activity
 
     /** Stores the note and sends it off the top. If storing fails, it stays on screen. */
     private void send() {
-        if (note.uri == null && input.getText().toString().trim().isEmpty()) {
-            flash("Nothing to send");
+        if (isBlank()) { // nothing to store, but it still goes
+            input.removeCallbacks(autosave);
+            dirty = false;
+            root.smoke(OverlayLayout.Push.UP, smokeColors());
+            root.pushTextField(OverlayLayout.Push.UP);
+            setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
             return;
         }
         afterSaving(() -> {
@@ -369,13 +399,17 @@ public class NoteActivity extends Activity
         });
     }
 
+    /** A new note with nothing written: there is nothing to store or delete. */
+    private boolean isBlank() {
+        return note.uri == null && input.getText().toString().trim().isEmpty();
+    }
+
     // Deleting
 
     @Override
     public long onDeleteStarted() {
-        if (note.uri == null && input.getText().toString().trim().isEmpty()) return 0;
         long hold = store.getDeleteTenths() * 100L;
-        ring.start(hold);
+        ring.start(hold, store.getHoldStyle());
         return hold;
     }
 
@@ -389,6 +423,11 @@ public class NoteActivity extends Activity
         Note target = note;
         input.removeCallbacks(autosave);
         dirty = false;
+        if (isBlank()) { // nothing stored to delete, but it still goes
+            root.deleteTextField(store.getDeleteStyle(), smokeColors());
+            setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
+            return;
+        }
         IO.execute(() -> {
             String message;
             boolean deleted = false;

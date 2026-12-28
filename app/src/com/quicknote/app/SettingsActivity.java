@@ -58,6 +58,10 @@ public final class SettingsActivity extends Activity {
         LinearLayout secondsRow = row("", "Seconds to hold to delete", seconds);
         secondsRow.setOnClickListener(v -> chooseHold(store, seconds));
         list.addView(secondsRow);
+        TextView holdStyle = text(store.getHoldStyle().label, 14, 0xFFFFC94D);
+        LinearLayout holdStyleRow = row("", "While holding", holdStyle);
+        holdStyleRow.setOnClickListener(v -> chooseHoldStyle(store, holdStyle));
+        list.addView(holdStyleRow);
         TextView deleteStyle = text(store.getDeleteStyle().label, 14, 0xFFFFC94D);
         LinearLayout deleteStyleRow = row("", "Delete animation", deleteStyle);
         deleteStyleRow.setOnClickListener(v -> chooseDeleteStyle(store, deleteStyle));
@@ -351,6 +355,19 @@ public final class SettingsActivity extends Activity {
 
     private static String sensitivityLabel(int level) {
         return level + " of " + NoteStore.TAG_SENSITIVITY_LEVELS;
+    }
+
+    private void chooseHoldStyle(NoteStore store, TextView view) {
+        HoldRing.Style[] styles = HoldRing.Style.values();
+        String[] labels = new String[styles.length];
+        for (int i = 0; i < styles.length; i++) labels[i] = styles[i].label;
+        show(new AlertDialog.Builder(this)
+                .setTitle("While holding to delete")
+                .setSingleChoiceItems(labels, store.getHoldStyle().ordinal(), (dialog, which) -> {
+                    store.setHoldStyle(styles[which]);
+                    view.setText(styles[which].label);
+                    dialog.dismiss();
+                }));
     }
 
     private void chooseDeleteStyle(NoteStore store, TextView view) {

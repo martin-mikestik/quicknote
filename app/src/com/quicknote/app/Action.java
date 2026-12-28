@@ -8,6 +8,7 @@ enum Action {
     RANDOM("Show random note"),
     PREVIOUS("Previous note"),
     FIND_TAG("Find tag"),
+    FILTER("Filter previous notes by tag"),
     CREATE_TAG("Create tag"),
     CLOSE("Close app"),
     SETTINGS("Open settings");

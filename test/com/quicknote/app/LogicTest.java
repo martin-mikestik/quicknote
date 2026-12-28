@@ -17,6 +17,11 @@ public final class LogicTest {
     }
 
     public static void main(String[] args) {
+        // tag filter: any one tag is enough, case ignored, no filter lets everything through
+        eq(true, TagSearch.anyOf(java.util.List.of("work", "idea"), java.util.List.of("Idea")));
+        eq(false, TagSearch.anyOf(java.util.List.of("work"), java.util.List.of("home", "music")));
+        eq(false, TagSearch.anyOf(java.util.List.of(), java.util.List.of("home")));
+        eq(true, TagSearch.anyOf(java.util.List.of(), java.util.List.of()));
         ImportanceDrag d = new ImportanceDrag(1);
         d.start(1, 100);
         eq(1, d.move(117));
