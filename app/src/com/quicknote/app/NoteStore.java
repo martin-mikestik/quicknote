@@ -47,6 +47,7 @@ final class NoteStore {
     static final int TAG_SENSITIVITY_LEVELS = TAG_STEPS_DP.length;
     private static final String TAG_SENSITIVITY = "tag_sensitivity";
     private static final String HISTORY_LIMIT = "history_limit";
+    private static final String DELETE_STYLE = "delete_style";
     private static NoteStore instance;
 
     static final class Stored {
@@ -217,6 +218,18 @@ final class NoteStore {
     /** Any thread. */
     void setDeleteTenths(int tenths) {
         prefs().edit().putInt(DELETE_TENTHS, tenths).apply();
+    }
+
+    /** How a deleted note leaves the screen. Any thread. */
+    DeleteEffects.Style getDeleteStyle() {
+        String name = prefs().getString(DELETE_STYLE, DeleteEffects.Style.DUST.name());
+        for (DeleteEffects.Style s : DeleteEffects.Style.values()) if (s.name().equals(name)) return s;
+        return DeleteEffects.Style.DUST;
+    }
+
+    /** Any thread. */
+    void setDeleteStyle(DeleteEffects.Style style) {
+        prefs().edit().putString(DELETE_STYLE, style.name()).apply();
     }
 
     /** 1 (least sensitive) to TAG_SENSITIVITY_LEVELS. Any thread. */

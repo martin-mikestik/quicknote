@@ -58,6 +58,10 @@ public final class SettingsActivity extends Activity {
         LinearLayout secondsRow = row("", "Seconds to hold to delete", seconds);
         secondsRow.setOnClickListener(v -> chooseHold(store, seconds));
         list.addView(secondsRow);
+        TextView deleteStyle = text(store.getDeleteStyle().label, 14, 0xFFFFC94D);
+        LinearLayout deleteStyleRow = row("", "Delete animation", deleteStyle);
+        deleteStyleRow.setOnClickListener(v -> chooseDeleteStyle(store, deleteStyle));
+        list.addView(deleteStyleRow);
 
         list.addView(section("Tags (tap one to change its color)"));
         TextView sensitivity = text(sensitivityLabel(store.getTagSensitivity()), 14, 0xFFFFC94D);
@@ -347,6 +351,19 @@ public final class SettingsActivity extends Activity {
 
     private static String sensitivityLabel(int level) {
         return level + " of " + NoteStore.TAG_SENSITIVITY_LEVELS;
+    }
+
+    private void chooseDeleteStyle(NoteStore store, TextView view) {
+        DeleteEffects.Style[] styles = DeleteEffects.Style.values();
+        String[] labels = new String[styles.length];
+        for (int i = 0; i < styles.length; i++) labels[i] = styles[i].label;
+        show(new AlertDialog.Builder(this)
+                .setTitle("Delete animation")
+                .setSingleChoiceItems(labels, store.getDeleteStyle().ordinal(), (dialog, which) -> {
+                    store.setDeleteStyle(styles[which]);
+                    view.setText(styles[which].label);
+                    dialog.dismiss();
+                }));
     }
 
     private void chooseSensitivity(NoteStore store, TextView view) {

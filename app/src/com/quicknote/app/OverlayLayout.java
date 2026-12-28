@@ -6,6 +6,7 @@ import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
@@ -14,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsAnimation;
 import android.view.animation.DecelerateInterpolator;
+import android.view.animation.LinearInterpolator;
 
 import java.util.List;
 
@@ -37,6 +39,10 @@ final class OverlayLayout extends ViewGroup {
     private static final long PUSH_MS = 240;
     /** A sent note flies off faster; the smoke is tuned to this. */
     private static final long SEND_MS = 140;
+    /** A new, empty note fades in after the old one leaves up or down. */
+    private static final long APPEAR_DELAY_MS = 90;
+    private static final long APPEAR_MS = 280;
+    private static final float APPEAR_SCALE = 0.96f;
     /** Made on the first send, so launching does not pay for it. */
     private SmokeView smoke;
 
@@ -91,22 +97,25 @@ final class OverlayLayout extends ViewGroup {
      */
     void pushTextField(Push direction) {
         if (push != null) push.end();
-        int width = textField.getWidth();
-        int height = textField.getHeight();
-        if (width == 0 || height == 0) return;
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        textField.draw(new Canvas(bitmap));
+        settleTextField();
+        Bitmap bitmap = snapshot();
+        if (bitmap == null) return;
+        int width = bitmap.getWidth();
+        int height = bitmap.getHeight();
         BitmapDrawable picture = new BitmapDrawable(getResources(), bitmap);
         int left = textField.getLeft();
         int top = textField.getTop();
         picture.setBounds(left, top, left + width, top + height);
         getOverlay().add(picture);
 
+        // Sideways the next note slides in after the old one, like turning through a stack.
+        // Up and down the old note leaves and the new, empty one appears in place.
+        boolean sideways = direction == Push.LEFT || direction == Push.RIGHT;
         int dx = direction == Push.LEFT ? -getWidth() : direction == Push.RIGHT ? getWidth() : 0;
         int dy = direction == Push.UP ? -(top + height)
                 : direction == Push.DOWN ? getHeight() - top : 0;
-        textField.setTranslationX(-dx);
-        textField.setTranslationY(-dy);
+        if (sideways) textField.setTranslationX(-dx);
+        else hideForAppearing();
         push = ValueAnimator.ofFloat(0, 1);
         push.setDuration(direction == Push.UP ? SEND_MS : PUSH_MS);
         push.setInterpolator(new DecelerateInterpolator(1.5f));
@@ -115,8 +124,7 @@ final class OverlayLayout extends ViewGroup {
             int x = left + Math.round(dx * done);
             int y = top + Math.round(dy * done);
             picture.setBounds(x, y, x + width, y + height);
-            textField.setTranslationX(-dx * (1 - done));
-            textField.setTranslationY(-dy * (1 - done));
+            if (sideways) textField.setTranslationX(-dx * (1 - done));
             invalidate();
         });
         push.addListener(new AnimatorListenerAdapter() {
@@ -124,11 +132,92 @@ final class OverlayLayout extends ViewGroup {
             public void onAnimationEnd(Animator animation) {
                 getOverlay().remove(picture);
                 textField.setTranslationX(0);
-                textField.setTranslationY(0);
                 push = null;
             }
         });
         push.start();
+        if (!sideways) appear(APPEAR_DELAY_MS);
+    }
+
+    /**
+     * Deletes the current text field with an effect, and lets an empty one appear in its place.
+     * Call it just before changing the contents. colors holds r, g, b (0 to 1) for each tag.
+     */
+    void deleteTextField(DeleteEffects.Style style, float[] colors) {
+        if (push != null) push.end();
+        settleTextField();
+        Bitmap bitmap = snapshot();
+        if (bitmap == null) return;
+        RectF from = new RectF(textField.getLeft(), textField.getTop(), textField.getRight(), textField.getBottom());
+        int[] argb = new int[colors.length / 3];
+        for (int i = 0; i < argb.length; i++) {
+            argb[i] = Color.rgb(Math.round(colors[i * 3] * 255), Math.round(colors[i * 3 + 1] * 255),
+                    Math.round(colors[i * 3 + 2] * 255));
+        }
+        DeleteEffects.Effect effect = DeleteEffects.create(style, bitmap, from, density, getHeight(), argb);
+        effect.setBounds(0, 0, getWidth(), getHeight());
+        getOverlay().add(effect);
+        if (style == DeleteEffects.Style.SMOKE) {
+            smokeView().dissolve(from, style.ms, colors);
+        }
+        hideForAppearing();
+        push = ValueAnimator.ofFloat(0, 1);
+        push.setDuration(style.ms);
+        push.setInterpolator(new LinearInterpolator());
+        push.addUpdateListener(a -> {
+            effect.setProgress((float) a.getAnimatedValue());
+            invalidate();
+        });
+        push.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                getOverlay().remove(effect);
+                push = null;
+            }
+        });
+        push.start();
+        appear(style == DeleteEffects.Style.SMOKE ? 220 : 380);
+    }
+
+    /** A picture of the text field as it is, or null before it has a size. */
+    private Bitmap snapshot() {
+        int width = textField.getWidth();
+        int height = textField.getHeight();
+        if (width == 0 || height == 0) return null;
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        textField.draw(new Canvas(bitmap));
+        return bitmap;
+    }
+
+    /** Ends any appearing in progress, so the field is fully there. */
+    private void settleTextField() {
+        textField.animate().cancel();
+        textField.setAlpha(1);
+        textField.setScaleX(1);
+        textField.setScaleY(1);
+        textField.setTranslationX(0);
+        textField.setTranslationY(0);
+    }
+
+    private void hideForAppearing() {
+        textField.setAlpha(0);
+        textField.setScaleX(APPEAR_SCALE);
+        textField.setScaleY(APPEAR_SCALE);
+    }
+
+    /** The empty text field fades in where it belongs, growing slightly into place. */
+    private void appear(long delay) {
+        textField.animate().alpha(1).scaleX(1).scaleY(1)
+                .setStartDelay(delay).setDuration(APPEAR_MS)
+                .setInterpolator(new DecelerateInterpolator(2f)).start();
+    }
+
+    private SmokeView smokeView() {
+        if (smoke == null) {
+            smoke = new SmokeView(getContext());
+            addView(smoke);
+        }
+        return smoke;
     }
 
     /**
@@ -136,12 +225,10 @@ final class OverlayLayout extends ViewGroup {
      * before pushTextField(direction). colors holds r, g, b (0 to 1) for each tag.
      */
     void smoke(Push direction, float[] colors) {
-        if (smoke == null) {
-            smoke = new SmokeView(getContext());
-            addView(smoke);
-        }
+        SmokeView smoke = smokeView();
         RectF rect = new RectF(textField.getLeft(), textField.getTop(), textField.getRight(), textField.getBottom());
-        smoke.play(direction, rect, direction == Push.UP ? SEND_MS : PUSH_MS, colors);
+        // Sideways smoke reaches from the top of the screen to the gesture field's border.
+        smoke.play(direction, rect, 0, gestureField.getTop(), direction == Push.UP ? SEND_MS : PUSH_MS, colors);
     }
 
     /** Frees the smoke's GPU memory; it is made again on the next send. */

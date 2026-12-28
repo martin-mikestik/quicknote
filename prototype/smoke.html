@@ -67,6 +67,8 @@ const P = {
   dyeFade:      {v: 0.9,  min: 0,   max: 4,    step: 0.05, label: "Smoke fade"},
   velFade:      {v: 1.35,  min: 0,   max: 4,    step: 0.05, label: "Motion fade"},
   room:         {v: 1.5,  min: 0,   max: 1.5,  step: 0.05, label: "Room beyond the edge (0 = wall)"},
+  sideWake:     {v: 0.3,  min: 0,   max: 1,    step: 0.05, label: "Sideways: wake (pull of the field)"},
+  taper:        {v: 0.5,  min: 0,   max: 1,    step: 0.05, label: "Sideways: tail taper (share of the path)"},
   topFade:      {v: 20,    min: 0,   max: 20,   step: 0.5, label: "Fade beyond the edge"},
   density:      {v: 1.8,  min: 0.5, max: 6,    step: 0.1, label: "Opacity"},
   light:        {v: 0.5,  min: 0,   max: 1,    step: 0.05, label: "Shading"},
@@ -147,10 +149,10 @@ const FRAG = {
     void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x;
       if (open > 0.5) { if (vT.y > 1.) T = 0.; if (vB.y < 0.) B = 0.; } vec2 v=texture(vel,vUv).xy-vec2(R-L,T-B); o=vec4(v,0.,1.); }`,
   // Mean color of the mixed dye, opacity from density, light from above to look like volume.
-  display: HEAD + `uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform vec2 band; uniform float dir; uniform float density; uniform float light; uniform float fade;
+  display: HEAD + `uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform float viewY0; uniform vec2 band; uniform float dir; uniform float density; uniform float light; uniform float fade;
     void main(){ float ly = (vUv.y - band.x)/band.y; if (ly < 0. || ly > 1.) { o = vec4(0.); return; }
       vec2 s = dir < 0.5 ? vec2(vUv.x, ly) : dir < 1.5 ? vec2(ly, vUv.x) : vec2(ly, 1. - vUv.x);
-      vec2 q = vec2(s.x, s.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);
+      vec2 q = vec2(s.x, viewY0 + s.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);
       vec3 c = d.rgb / max(d.a, 1e-4);
       float dx = texture(dye, q+vec2(dyeTexel.x,0.)).a - texture(dye, q-vec2(dyeTexel.x,0.)).a;
       float dy = texture(dye, q+vec2(0.,dyeTexel.y)).a - texture(dye, q-vec2(0.,dyeTexel.y)).a;
@@ -196,14 +198,18 @@ function target(w, h, internal, format) {
 // turned on its side. Past the edge the note leaves through there is hidden room, so smoke
 // drifts out of sight instead of bouncing. viewH is the visible part of the simulation's length.
 const W = 390, H = 844, TF = {l: 16, r: 374, top: 72, h: 236};
-let mode = "up", viewH, aspect, simW, simH, dyeW, dyeH, simYpx, band, dir;
+// Sideways smoke reaches from the top of the screen down to the gesture field's border.
+const BAND = {top: 0, bottom: 320};
+let mode = "up", viewH, viewY0, aspect, simW, simH, dyeW, dyeH, simYpx, band, dir;
 let vel, dye, prs, div, crl;
 function reset() {
-  const visX = mode === "up" ? W : TF.h, visY = mode === "up" ? H : W; // across, along
-  viewH = 1 / (1 + P.room.v);
-  simYpx = visY / viewH;
+  const visX = mode === "up" ? W : BAND.bottom - BAND.top, visY = mode === "up" ? H : W; // across, along
+  // Sideways there is hidden room behind the note too, so clean air flows in off screen.
+  const behind = mode === "up" ? 0 : 0.5;
+  simYpx = visY * (1 + P.room.v + behind);
+  viewH = visY / simYpx; viewY0 = behind * visY / simYpx;
   aspect = visX / simYpx;
-  band = mode === "up" ? [0, 1] : [1 - (TF.top + TF.h) / H, TF.h / H];
+  band = mode === "up" ? [0, 1] : [1 - BAND.bottom / H, (BAND.bottom - BAND.top) / H];
   dir = {up: 0, right: 1, left: 2}[mode];
   // the same cell size in every direction: SIM_RES cells per screen height
   simW = Math.max(8, Math.round(visX / H * SIM_RES)); simH = Math.round(simYpx / H * SIM_RES);
@@ -238,11 +244,23 @@ function fieldRect(t) { // in screen pixels, y down, like the app's pushTextFiel
 }
 // The edge the note leaves behind, along the direction it travels, in pixels.
 const trailing = (r) => mode === "up" ? -r.bottom : mode === "right" ? r.l : -r.r;
+// Sideways, the tail is a comet's: it starts thin and narrow where the note started and
+// reaches full strength and the field's full height over the first part of its path.
+function tailTaper(r) {
+  const done = Math.abs(r.x) / W;
+  return P.taper.v > 0 ? Math.min(1, done / P.taper.v) ** 1.5 : 1;
+}
+function sideEdge(r, prev, a, b) {
+  const t = tailTaper(r);
+  const across = 0.5 + (a - 0.5) * (0.25 + 0.75 * Math.sqrt(t)); // narrow at the start
+  const x = mode === "right" ? r.l + (prev.l - r.l) * b : r.r + (prev.r - r.r) * b;
+  return toSim(x, r.top + TF.h * across);
+}
 // A screen point in simulation coordinates.
 function toSim(px, py) {
   if (mode === "up") return [px / W, (H - py) / simYpx];
-  const u = (TF.top + TF.h - py) / TF.h;
-  return [u, (mode === "right" ? px : W - px) / simYpx];
+  const u = (BAND.bottom - py) / (BAND.bottom - BAND.top);
+  return [u, viewY0 + (mode === "right" ? px : W - px) / simYpx];
 }
 function startSend() {
   const on = HUES.filter((t) => tagOn.has(t.n));
@@ -254,27 +272,28 @@ function splat(field, w, h, x, y, radius, value) {
     gl.uniform1f(p.u.radius, radius); gl.uniform4f(p.u.value, ...value); gl.uniform1f(p.u.aspect, aspect); });
   field.swap();
 }
-const edgeStart = () => P.room.v > 0 ? viewH : 0.82;
+const edgeStart = () => P.room.v > 0 ? viewY0 + viewH : 0.82;
 function step(dt) {
   const ms = simTime * 1000;
   const r = fieldRect(ms), prev = fieldRect(Math.max(0, ms - dt * 1000));
   if (ms < flyMs()) { // puffs while the field flies: over the whole area, or along its trailing edge
     const vy = (trailing(r) - trailing(prev)) / dt / (H / SIM_RES); // field speed in cells per second
     for (let i = 0; i < P.puffs.v; i++) {
-      let x, y;
+      let x, y, taper = 1;
       if (rand() < spread()) {
-        x = rand(); y = rand() * viewH;
+        x = rand(); y = viewY0 + rand() * viewH;
       } else {
         const a = rand(), b = rand(); // along the edge, and over this frame's travel
         [x, y] = mode === "up" ? toSim(r.l + (r.r - r.l) * a, r.bottom + (prev.bottom - r.bottom) * b)
-          : toSim((mode === "right" ? r.l + (prev.l - r.l) * b : r.r + (prev.r - r.r) * b), r.top + TF.h * a);
+          : sideEdge(r, prev, a, b);
+        if (mode !== "up") taper = tailTaper(r);
       }
       const c = colors[Math.floor(rand() * colors.length)];
       const size = P.puffSize.v * (0.6 + 0.8 * rand()) * H / simYpx;
-      const amount = P.emit.v * (0.5 + rand());
+      const amount = P.emit.v * (0.5 + rand()) * taper;
       splat(dye, dyeW, dyeH, x, y, size, [c[0] * amount, c[1] * amount, c[2] * amount, amount]);
       const side = (rand() - 0.5) * 2 * P.turbulence.v * 120;
-      const lift = vy * P.wake.v * (0.5 + rand());
+      const lift = vy * (mode === "up" ? P.wake.v : P.sideWake.v) * (0.5 + rand());
       splat(vel, simW, simH, x, y, size * 1.3, [side, lift, 0, 0]);
     }
   }
@@ -300,7 +319,7 @@ function draw() {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
   const prog = progs.display; gl.useProgram(prog.p); unit = 0;
   gl.uniform2f(prog.u.texel, 1 / canvas.width, 1 / canvas.height);
-  tex("dye", prog, dye.read.t); gl.uniform2f(prog.u.dyeTexel, 1 / dyeW, 1 / dyeH); gl.uniform1f(prog.u.viewH, viewH); gl.uniform2f(prog.u.band, band[0], band[1]); gl.uniform1f(prog.u.dir, dir);
+  tex("dye", prog, dye.read.t); gl.uniform2f(prog.u.dyeTexel, 1 / dyeW, 1 / dyeH); gl.uniform1f(prog.u.viewH, viewH); gl.uniform1f(prog.u.viewY0, viewY0); gl.uniform2f(prog.u.band, band[0], band[1]); gl.uniform1f(prog.u.dir, dir);
   gl.uniform1f(prog.u.density, P.density.v); gl.uniform1f(prog.u.light, P.light.v); gl.uniform1f(prog.u.fade, fade);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   const r = fieldRect(t);

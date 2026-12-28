@@ -404,8 +404,8 @@ public class NoteActivity extends Activity
             runOnUiThread(() -> {
                 if (note != target) return;
                 if (done) {
+                    root.deleteTextField(store.getDeleteStyle(), smokeColors()); // in the note's colors
                     showInfo();
-                    root.pushTextField(OverlayLayout.Push.DOWN);
                     setNote(Note.fresh(), ImportanceDrag.MIN, new ArrayList<>(), "");
                 } else {
                     changed(); // keep whatever was not saved yet

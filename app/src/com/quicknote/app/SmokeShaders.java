@@ -46,10 +46,10 @@ final class SmokeShaders {
             + "    void main(){ float L=texture(p,vL).x, R=texture(p,vR).x, T=texture(p,vT).x, B=texture(p,vB).x;\n"
             + "      if (open > 0.5) { if (vT.y > 1.) T = 0.; if (vB.y < 0.) B = 0.; } vec2 v=texture(vel,vUv).xy-vec2(R-L,T-B); o=vec4(v,0.,1.); }"},
         {"display", "#version 300 es\n"
-            + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform vec2 band; uniform float dir; uniform float density; uniform float light; uniform float fade;\n"
+            + "precision highp float; precision highp sampler2D; in vec2 vUv; in vec2 vL; in vec2 vR; in vec2 vT; in vec2 vB; out vec4 o;uniform sampler2D dye; uniform vec2 dyeTexel; uniform float viewH; uniform float viewY0; uniform vec2 band; uniform float dir; uniform float density; uniform float light; uniform float fade;\n"
             + "    void main(){ float ly = (vUv.y - band.x)/band.y; if (ly < 0. || ly > 1.) { o = vec4(0.); return; }\n"
             + "      vec2 s = dir < 0.5 ? vec2(vUv.x, ly) : dir < 1.5 ? vec2(ly, vUv.x) : vec2(ly, 1. - vUv.x);\n"
-            + "      vec2 q = vec2(s.x, s.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);\n"
+            + "      vec2 q = vec2(s.x, viewY0 + s.y*viewH); vec4 d = texture(dye, q); float a = 1. - exp(-d.a*density);\n"
             + "      vec3 c = d.rgb / max(d.a, 1e-4);\n"
             + "      float dx = texture(dye, q+vec2(dyeTexel.x,0.)).a - texture(dye, q-vec2(dyeTexel.x,0.)).a;\n"
             + "      float dy = texture(dye, q+vec2(0.,dyeTexel.y)).a - texture(dye, q-vec2(0.,dyeTexel.y)).a;\n"
